@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>듀얼 아레나 (DUEL ARENA) — 1대1 온라인 미니게임</title>
+    <meta
+      name="description"
+      content="친구와 방 코드로 바로 입장해 15종의 1대1 온라인 미니게임을 즐기는 듀얼 아레나."
+    />
+    <meta property="og:title" content="듀얼 아레나 (DUEL ARENA)" />
+    <meta
+      property="og:description"
+      content="친구와 방 코드로 바로 입장해 15종의 1대1 온라인 미니게임을 즐기는 듀얼 아레나."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/svg+xml" href="./assets/logo.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+KR:wght@400;500;700&family=Outfit:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./css/style.css" />
+    <!-- Supabase JS v2 (빌드 없이 GitHub Pages에서 바로 동작) -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <!-- 상단 네비게이션 (3-Zone Contract) -->
+      <header class="topbar">
+        <a href="#home" id="brand-link" class="brand-wordmark">DUEL ARENA</a>
+
+        <nav class="topbar-nav" aria-label="주요 메뉴">
+          <button type="button" class="nav-link is-active" data-nav="home">로비</button>
+          <button type="button" class="nav-link" data-nav="catalog">게임 목록</button>
+          <button type="button" class="nav-link" data-nav="guide">진행 안내</button>
+        </nav>
+
+        <div class="topbar-actions">
+          <button
+            type="button"
+            id="btn-sound-toggle"
+            class="btn-icon"
+            aria-label="효과음 켜기/끄기"
+            title="효과음 켜기/끄기"
+          >
+            <span id="sound-icon" aria-hidden="true">🔊</span>
+            <span id="sound-label" class="btn-icon-label">사운드</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- 메인 콘텐츠 영역 -->
+      <main class="main-container">
+        <!-- 1. 홈 / 로비 화면 -->
+        <section id="view-home" class="view is-active" aria-labelledby="hero-title">
+          <div id="connection-notice" class="notice-bar" hidden></div>
+
+          <div class="hero-grid">
+            <!-- 좌측: 타이틀 & 진입 카드 -->
+            <div class="hero-intro">
+              <p class="eyebrow">1대1 실시간 온라인 대전 · 모바일 / 태블릿 / PC 지원</p>
+              <h1 id="hero-title" class="hero-title">
+                방 코드 하나로 친구와 바로 붙는<br />15종 미니게임 아레나
+              </h1>
+              <p class="hero-desc">
+                설치도 회원가입도 필요 없습니다. 닉네임만 입력하고 5자리 방 코드를 공유하면
+                오목부터 에어하키, 반응속도 대결까지 즉시 시작할 수 있습니다.
+              </p>
+
+              <div class="mode-summary-row" aria-label="지원 모드">
+                <div class="summary-item">
+                  <span class="summary-value">15종</span>
+                  <span class="summary-label">턴제 · 실시간 · 반응</span>
+                </div>
+                <div class="summary-item">
+                  <span class="summary-value">30초~3분</span>
+                  <span class="summary-label">부담 없는 1판 템포</span>
+                </div>
+                <div class="summary-item">
+                  <span class="summary-value">종합 대결</span>
+                  <span class="summary-label">연속 점수 합산 모드</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 우측: 닉네임 + 방 만들기 / 방 코드 입장 패널 -->
+            <div class="entry-panel" role="region" aria-label="대전 입장">
+              <div class="panel-header">
+                <h2 class="panel-title">대전 시작하기</h2>
+                <p class="panel-sub">닉네임을 정하고 방을 만들거나 코드로 입장하세요.</p>
+              </div>
+
+              <div class="form-group">
+                <label for="input-nickname" class="form-label">내 닉네임</label>
+                <div class="input-row">
+                  <input
+                    id="input-nickname"
+                    type="text"
+                    class="text-input"
+                    maxlength="12"
+                    placeholder="예: 번개손, 오목고수 (2~12자)"
+                    autocomplete="off"
+                  />
+                  <button type="button" id="btn-random-nick" class="btn-secondary">랜덤</button>
+                </div>
+              </div>
+
+              <div class="primary-actions">
+                <button type="button" id="btn-create-room" class="btn-primary btn-lg">
+                  새 방 만들기
+                </button>
+              </div>
+
+              <div class="divider-line">
+                <span>또는 친구의 방 코드 입력</span>
+              </div>
+
+              <form id="form-join-room" class="join-form" novalidate>
+                <label for="input-room-code" class="sr-only">5자리 방 코드</label>
+                <input
+                  id="input-room-code"
+                  type="text"
+                  class="text-input code-input"
+                  maxlength="5"
+                  placeholder="ABCDE"
+                  autocomplete="off"
+                  spellcheck="false"
+                  inputmode="text"
+                />
+                <button type="submit" id="btn-join-room" class="btn-accent">
+                  방 입장
+                </button>
+              </form>
+
+              <div class="quick-match-row">
+                <button type="button" id="btn-quick-match" class="btn-ghost-full">
+                  빠른 매칭 (6단계에서 오픈 예정)
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 게임 카탈로그 미리보기 (플러그인 레지스트리 자동 렌더링) -->
+          <section id="section-catalog" class="catalog-section" aria-labelledby="catalog-heading">
+            <div class="section-header">
+              <div>
+                <h2 id="catalog-heading" class="section-title">아레나 게임 라인업</h2>
+                <p class="section-sub">
+                  플러그인 구조로 등록된 15개 게임입니다. 카드를 누르면 규칙과 조작법을 미리 볼 수 있습니다.
+                </p>
+              </div>
+
+              <div id="catalog-filters" class="filter-bar" role="tablist" aria-label="게임 분류 필터">
+                <button type="button" class="filter-btn is-active" data-filter="all" role="tab" aria-selected="true">
+                  전체 15
+                </button>
+                <button type="button" class="filter-btn" data-filter="turn" role="tab" aria-selected="false">
+                  턴제·두뇌
+                </button>
+                <button type="button" class="filter-btn" data-filter="realtime" role="tab" aria-selected="false">
+                  실시간·아케이드
+                </button>
+                <button type="button" class="filter-btn" data-filter="reaction" role="tab" aria-selected="false">
+                  반응·타자
+                </button>
+              </div>
+            </div>
+
+            <div id="game-grid" class="game-grid"></div>
+          </section>
+
+          <!-- 단계별 안내 섹션 -->
+          <section id="section-guide" class="guide-section" aria-labelledby="guide-heading">
+            <div class="section-header">
+              <div>
+                <h2 id="guide-heading" class="section-title">1단계 검증 체크포인트</h2>
+                <p class="section-sub">
+                  현재 1단계에서는 방 생성, 5자리 코드/링크 공유, 2인 입장 제한, 실시간 준비 완료 동기화가 동작합니다.
+                </p>
+              </div>
+            </div>
+            <div class="guide-grid">
+              <article class="guide-card">
+                <h3 class="guide-card-title">01. 방 만들기 &amp; 링크 공유</h3>
+                <p class="guide-card-body">
+                  헷갈리는 글자(0, O, 1, I)를 제외한 5자리 코드가 자동 발급됩니다.
+                  링크 복사 버튼으로 <code>?room=코드</code> 주소를 친구에게 바로 보낼 수 있습니다.
+                </p>
+              </article>
+              <article class="guide-card">
+                <h3 class="guide-card-title">02. 최대 2인 입장 &amp; Presence</h3>
+                <p class="guide-card-body">
+                  세 번째 사람이 들어오려 하면 자동으로 "가득 찬 방"으로 안내합니다.
+                  상대가 들어오거나 나가면 실시간 Presence로 즉시 화면이 갱신됩니다.
+                </p>
+              </article>
+              <article class="guide-card">
+                <h3 class="guide-card-title">03. 실시간 준비 완료 동기화</h3>
+                <p class="guide-card-body">
+                  호스트와 게스트가 각각 준비 완료를 누르면 시퀀스 번호(seq) 기반 이벤트로
+                  중복 없이 동기화되며, 양쪽 준비가 끝나면 시작 버튼이 활성화됩니다.
+                </p>
+              </article>
+            </div>
+          </section>
+        </section>
+
+        <!-- 2. 대기실 (방 화면) -->
+        <section id="view-room" class="view" aria-labelledby="room-heading">
+          <div class="room-topbar">
+            <button type="button" id="btn-leave-room" class="btn-secondary">
+              ← 방 나가기
+            </button>
+
+            <div class="room-code-cluster">
+              <span class="room-code-label">방 코드</span>
+              <strong id="room-code-display" class="room-code-value">-----</strong>
+              <button type="button" id="btn-copy-code" class="btn-secondary btn-sm">코드 복사</button>
+              <button type="button" id="btn-copy-link" class="btn-accent btn-sm">초대 링크 복사</button>
+            </div>
+          </div>
+
+          <div class="room-layout">
+            <!-- 플레이어 VS 대진 영역 -->
+            <div class="room-main-column">
+              <div class="versus-board">
+                <!-- 호스트 슬롯 -->
+                <article id="slot-host" class="player-card is-host">
+                  <div class="player-role-line">
+                    <span class="role-label">호스트 · P1</span>
+                    <span id="host-presence-text" class="presence-text">접속 중</span>
+                  </div>
+                  <div class="player-avatar is-host" id="host-avatar">H</div>
+                  <h2 id="host-name" class="player-name">대기 중...</h2>
+                  <p id="host-ready-state" class="ready-state">준비 전</p>
+                </article>
+
+                <div class="versus-divider" aria-hidden="true">VS</div>
+
+                <!-- 게스트 슬롯 -->
+                <article id="slot-guest" class="player-card is-guest is-empty">
+                  <div class="player-role-line">
+                    <span class="role-label">게스트 · P2</span>
+                    <span id="guest-presence-text" class="presence-text">대기 중</span>
+                  </div>
+                  <div class="player-avatar is-guest" id="guest-avatar">?</div>
+                  <h2 id="guest-name" class="player-name">친구를 기다리는 중</h2>
+                  <p id="guest-ready-state" class="ready-state">방 코드를 공유해 주세요</p>
+                </article>
+              </div>
+
+              <!-- 준비 및 시작 컨트롤 -->
+              <div class="room-action-bar">
+                <div class="room-status-copy">
+                  <h3 id="room-heading" class="room-status-title">상대방 입장을 기다리고 있습니다</h3>
+                  <p id="room-status-desc" class="room-status-desc">
+                    초대 링크를 복사해 다른 기기(폰 또는 PC)에서 열어 보세요.
+                  </p>
+                </div>
+
+                <div class="room-buttons">
+                  <button type="button" id="btn-toggle-ready" class="btn-primary btn-lg">
+                    준비 완료
+                  </button>
+                  <button type="button" id="btn-start-match" class="btn-accent btn-lg" hidden disabled>
+                    대결 시작
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 우측: 방 설정 (호스트가 선택하면 게스트 화면에도 실시간 반영) -->
+            <aside class="room-side-column" aria-label="방 게임 설정">
+              <div class="side-panel">
+                <div class="side-panel-header">
+                  <h3 class="side-panel-title">대전 설정</h3>
+                  <span id="settings-lock-note" class="side-panel-meta">호스트만 변경 가능</span>
+                </div>
+
+                <div class="form-group">
+                  <label for="select-mode" class="form-label">대결 방식</label>
+                  <select id="select-mode" class="select-input">
+                    <option value="single">단판 승부 (1판)</option>
+                    <option value="bo3">시리즈 · 3판 2선승</option>
+                    <option value="bo5">시리즈 · 5판 3선승</option>
+                    <option value="allrounder">종합 대결 (올라운더 · 6단계)</option>
+                  </select>
+                </div>
+
+                <div class="form-group">
+                  <label for="select-game" class="form-label">선택 게임</label>
+                  <select id="select-game" class="select-input"></select>
+                </div>
+
+                <div id="selected-game-preview" class="selected-game-preview"></div>
+              </div>
+
+              <div class="side-panel">
+                <div class="side-panel-header">
+                  <h3 class="side-panel-title">실시간 연결 로그</h3>
+                  <span id="transport-mode-label" class="side-panel-meta">연결 확인 중</span>
+                </div>
+                <ul id="room-event-list" class="event-list" aria-live="polite"></ul>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <!-- 3. 게임 실행 영역 (2단계부터 게임 플러그인이 마운트되는 컨테이너) -->
+        <section id="view-game" class="view" aria-label="게임 화면">
+          <div id="game-stage" class="game-stage"></div>
+        </section>
+      </main>
+
+      <!-- 화면 구석 핑 표시 (방에 입장했을 때만 노출) -->
+      <div id="ping-indicator" class="ping-indicator" hidden aria-live="polite">
+        <span class="ping-dot" aria-hidden="true"></span>
+        <span id="ping-value" class="ping-value">-- ms</span>
+      </div>
+
+      <!-- 토스트 알림 영역 -->
+      <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+      <!-- 공용 모달 -->
+      <div id="modal-backdrop" class="modal-backdrop" hidden>
+        <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+          <div class="modal-header">
+            <h3 id="modal-title" class="modal-title">안내</h3>
+            <button type="button" id="modal-close" class="btn-icon-sm" aria-label="닫기">✕</button>
+          </div>
+          <div id="modal-body" class="modal-body"></div>
+          <div id="modal-footer" class="modal-footer"></div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="./js/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,6 @@
+{
+  "name": "듀얼 아레나 (DUEL ARENA)",
+  "description": "친구와 방 코드로 바로 붙는 1대1 온라인 미니게임 아레나",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
