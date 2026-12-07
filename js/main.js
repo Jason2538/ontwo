@@ -1,7 +1,6 @@
 /**
  * DUEL ARENA 메인 진입점 (1단계: 닉네임, 방 생성/입장, 링크 공유, 준비 완료 동기화)
  */
-import { isSupabaseConfigured } from './config.js';
 import { network } from './core/network.js';
 import { roomManager } from './core/room.js';
 import {
@@ -99,18 +98,83 @@ function initSoundUI() {
 }
 
 function initConnectionNotice() {
-  if (isSupabaseConfigured()) {
+  const cfg = network.getConfigCheck();
+  dom.connectionNotice.innerHTML = '';
+
+  const textWrap = document.createElement('div');
+  const titleStrong = document.createElement('strong');
+
+  if (network.getMode() === 'supabase') {
+    // 정상 설정 상태에서는 배너를 숨기되, 초대 링크 진입 시에만 깔끔하게 유지
     dom.connectionNotice.hidden = true;
     return;
   }
 
   dom.connectionNotice.hidden = false;
-  dom.connectionNotice.innerHTML = `
-    <div>
-      <strong>로컬 2탭 테스트 모드</strong> · 아직 <code>js/config.js</code>에 Supabase 키가 입력되지 않았습니다.
-      지금 바로 같은 브라우저 탭 2개로 테스트할 수 있으며, 폰과 PC에서 함께 하려면 안내대로 Supabase 키를 넣어주세요.
-    </div>
-  `;
+
+  if (cfg.code === 'NOT_CONFIGURED') {
+    titleStrong.textContent = '로컬 2탭 테스트 모드 (친구 기기와 연결 불가)';
+    textWrap.append(
+      titleStrong,
+      document.createTextNode(
+        ' · 현재 js/config.js에 Supabase 주소와 anon 키가 비어 있어 같은 브라우저 탭끼리만 연결됩니다. GitHub Pages에서 친구와 붙으려면 js/config.js를 수정해 다시 올려주세요.'
+      )
+    );
+  } else {
+    titleStrong.textContent = 'Supabase 설정 오류';
+    textWrap.append(titleStrong, document.createTextNode(` · ${cfg.message}`));
+  }
+
+  const diagBtn = document.createElement('button');
+  diagBtn.type = 'button';
+  diagBtn.className = 'btn-secondary btn-sm';
+  diagBtn.textContent = '연결 상태 진단';
+  diagBtn.addEventListener('click', () => runConnectionDiagnostics());
+
+  dom.connectionNotice.append(textWrap, diagBtn);
+}
+
+async function runConnectionDiagnostics() {
+  sound.playClick();
+  openModal({
+    title: '실시간 연결 상태 진단 중...',
+    bodyElements: ['Supabase 설정과 실시간 서버(Realtime) 접속을 확인하고 있습니다.'],
+    actions: [{ label: '닫기', variant: 'secondary', onClick: closeModal }],
+  });
+
+  const results = await network.runDiagnostics();
+  const list = document.createElement('div');
+  list.style.display = 'flex';
+  list.style.flexDirection = 'column';
+  list.style.gap = '10px';
+
+  results.forEach((item) => {
+    const row = document.createElement('div');
+    row.style.padding = '10px 12px';
+    row.style.borderRadius = '10px';
+    row.style.background = 'var(--bg-input)';
+    row.style.border = `1px solid ${item.ok ? 'rgba(52, 211, 153, 0.4)' : 'rgba(251, 113, 133, 0.45)'}`;
+
+    const head = document.createElement('div');
+    head.style.fontWeight = '700';
+    head.style.color = item.ok ? 'var(--accent-emerald)' : 'var(--accent-coral)';
+    head.textContent = `${item.ok ? '✓' : '✕'} ${item.label}`;
+
+    const desc = document.createElement('div');
+    desc.style.fontSize = '0.86rem';
+    desc.style.marginTop = '4px';
+    desc.style.color = 'var(--text-secondary)';
+    desc.textContent = item.detail;
+
+    row.append(head, desc);
+    list.appendChild(row);
+  });
+
+  openModal({
+    title: '연결 상태 진단 결과',
+    bodyElements: [list],
+    actions: [{ label: '확인', variant: 'primary', onClick: closeModal }],
+  });
 }
 
 function initNickname() {
@@ -268,7 +332,16 @@ function bindEvents() {
       showToast(`방 ${roomState.code}이(가) 생성되었습니다!`, 'success');
     } catch (err) {
       sound.playError();
-      showToast(err.message || '방 생성에 실패했습니다.', 'error', 4000);
+      const msg = err.message || '방 생성에 실패했습니다.';
+      showToast(msg, 'error', 4200);
+      openModal({
+        title: '방을 만들 수 없습니다',
+        bodyElements: [msg],
+        actions: [
+          { label: '연결 상태 진단', variant: 'secondary', onClick: () => runConnectionDiagnostics() },
+          { label: '확인', variant: 'primary', onClick: closeModal },
+        ],
+      });
     } finally {
       setBusy(false);
     }

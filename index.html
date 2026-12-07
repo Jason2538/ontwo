@@ -23,8 +23,15 @@
       rel="stylesheet"
     />
     <link rel="stylesheet" href="./css/style.css" />
-    <!-- Supabase JS v2 (빌드 없이 GitHub Pages에서 바로 동작) -->
+    <!-- Supabase JS v2 (빌드 없이 GitHub Pages에서 바로 동작 + 차단 대비 백업 CDN) -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script>
+      if (!window.supabase) {
+        document.write(
+          '<script src="https://unpkg.com/@supabase/supabase-js@2"><\/script>'
+        );
+      }
+    </script>
   </head>
   <body>
     <div id="app" class="app-shell">
