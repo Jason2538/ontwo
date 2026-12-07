@@ -49,6 +49,7 @@ class RoomManager {
       myReady: false,
       gameId: 'omok',
       mode: 'single',
+      omokTimeoutRule: 'random',
       host: null, // { playerId, name, ready, online }
       guest: null, // { playerId, name, ready, online }
       opponentDisconnectSeconds: null,
@@ -385,15 +386,30 @@ class RoomManager {
     });
   }
 
-  async updateSettings({ gameId, mode }) {
+  async resetMyReady() {
+    if (!this.state.code || !this.state.myReady) return;
+    this.state.myReady = false;
+    if (this.state.myRole === 'host' && this.state.host) {
+      this.state.host.ready = false;
+    } else if (this.state.myRole === 'guest' && this.state.guest) {
+      this.state.guest.ready = false;
+    }
+    await network.updatePresence({ ready: false });
+    network.send('room:ready', { ready: false });
+    this._emit();
+  }
+
+  async updateSettings({ gameId, mode, omokTimeoutRule }) {
     if (!this.state.code || this.state.myRole !== 'host') return;
 
     if (gameId) this.state.gameId = gameId;
     if (mode) this.state.mode = mode;
+    if (omokTimeoutRule) this.state.omokTimeoutRule = omokTimeoutRule;
 
     network.send('room:settings', {
       gameId: this.state.gameId,
       mode: this.state.mode,
+      omokTimeoutRule: this.state.omokTimeoutRule,
     });
 
     await network.updateRoomRecord(this.state.code, {
@@ -454,6 +470,7 @@ class RoomManager {
           hostReady: this.state.myReady,
           gameId: this.state.gameId,
           mode: this.state.mode,
+          omokTimeoutRule: this.state.omokTimeoutRule,
         },
         { ordered: false }
       );
@@ -609,6 +626,7 @@ class RoomManager {
         if (role !== 'host') return;
         if (payload?.gameId) this.state.gameId = payload.gameId;
         if (payload?.mode) this.state.mode = payload.mode;
+        if (payload?.omokTimeoutRule) this.state.omokTimeoutRule = payload.omokTimeoutRule;
         this._emit({
           type: 'log',
           message: '호스트가 게임/모드 설정을 변경했습니다.',
@@ -620,6 +638,7 @@ class RoomManager {
         if (role !== 'host' || this.state.myRole !== 'guest') return;
         if (payload?.gameId) this.state.gameId = payload.gameId;
         if (payload?.mode) this.state.mode = payload.mode;
+        if (payload?.omokTimeoutRule) this.state.omokTimeoutRule = payload.omokTimeoutRule;
         if (payload?.hostName) {
           this.state.host = {
             playerId: payload.hostId || this.state.host?.playerId || 'host',
@@ -644,6 +663,7 @@ class RoomManager {
               hostReady: this.state.myReady,
               gameId: this.state.gameId,
               mode: this.state.mode,
+              omokTimeoutRule: this.state.omokTimeoutRule,
             },
             { ordered: false }
           );

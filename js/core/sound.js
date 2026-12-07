@@ -76,6 +76,30 @@ class SoundManager {
     }
   }
 
+  playCountdown(step) {
+    if (step > 0) {
+      this.playTone(480, 0.09, 'triangle', 0.11);
+    } else {
+      this.playTone(880, 0.18, 'triangle', 0.14);
+    }
+  }
+
+  playStone() {
+    // 오목 돌 착수음 (짧고 묵직한 탭)
+    this.playTone(310, 0.045, 'triangle', 0.13, 0);
+    this.playTone(180, 0.06, 'sine', 0.11, 0.015);
+  }
+
+  playDrop() {
+    // 커넥트4 디스크 착지음
+    this.playTone(420, 0.05, 'sine', 0.1, 0);
+    this.playTone(260, 0.08, 'triangle', 0.12, 0.04);
+  }
+
+  playTick() {
+    this.playTone(720, 0.04, 'sine', 0.07);
+  }
+
   playError() {
     this.playTone(220, 0.14, 'sawtooth', 0.08, 0);
     this.playTone(170, 0.18, 'sawtooth', 0.08, 0.1);
@@ -84,7 +108,14 @@ class SoundManager {
   playVictory() {
     const notes = [523.25, 659.25, 783.99, 1046.5];
     notes.forEach((n, idx) => {
-      this.playTone(n, 0.14, 'triangle', 0.12, idx * 0.09);
+      this.playTone(n, 0.15, 'triangle', 0.13, idx * 0.09);
+    });
+  }
+
+  playDefeat() {
+    const notes = [392.0, 349.23, 311.13, 261.63];
+    notes.forEach((n, idx) => {
+      this.playTone(n, 0.16, 'sine', 0.1, idx * 0.11);
     });
   }
 }

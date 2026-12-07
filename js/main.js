@@ -1,6 +1,7 @@
 /**
  * DUEL ARENA 메인 진입점 (1단계: 닉네임, 방 생성/입장, 링크 공유, 준비 완료 동기화)
  */
+import { matchController } from './core/match.js';
 import { network } from './core/network.js';
 import { roomManager } from './core/room.js';
 import {
@@ -19,6 +20,7 @@ import {
   showToast,
   updatePingIndicator,
 } from './core/ui.js';
+import './games/index.js';
 import { getGameById, getGames } from './games/registry.js';
 
 const NICKNAME_STORAGE_KEY = 'duel_arena_nickname';
@@ -70,6 +72,8 @@ const dom = {
   settingsLockNote: document.getElementById('settings-lock-note'),
   selectMode: document.getElementById('select-mode'),
   selectGame: document.getElementById('select-game'),
+  omokRuleGroup: document.getElementById('omok-rule-group'),
+  selectOmokTimeout: document.getElementById('select-omok-timeout'),
   selectedGamePreview: document.getElementById('selected-game-preview'),
   transportModeLabel: document.getElementById('transport-mode-label'),
 };
@@ -432,21 +436,58 @@ function bindEvents() {
     }
   });
 
-  // 대결 시작 (1단계 검증 확인 모달 → 2단계에서 실제 게임 실행 연결)
+  // 매치 컨트롤러 콜백 연결
+  matchController.setCallbacks({
+    onReturnToRoom: async () => {
+      const state = roomManager.getState();
+      if (state.code) {
+        await roomManager.resetMyReady();
+        showView('room');
+        renderRoom(roomManager.getState());
+      } else {
+        showView('home');
+      }
+    },
+    onLeaveRoom: async () => {
+      await roomManager.leaveRoom({ notifyRemote: true });
+      showToast('방에서 나왔습니다.');
+    },
+  });
+
+  // 대결 시작 (호스트 → 실제 게임 플러그인 실행)
   dom.btnStartMatch.addEventListener('click', () => {
     const state = roomManager.getState();
     if (!roomManager.canStartMatch()) return;
 
     const selectedGame = getGameById(state.gameId);
-    sound.playVictory();
-    openModal({
-      title: '1단계 연결 & 준비 완료 검증 성공!',
-      bodyElements: [
-        `${state.host.name} 님과 ${state.guest.name} 님 모두 준비 완료 상태가 실시간으로 동기화되었습니다.`,
-        `선택된 게임: ${selectedGame ? `${selectedGame.icon} ${selectedGame.name}` : state.gameId}`,
-        '2단계에서 오목과 커넥트4 게임 플러그인을 연결하면 이 버튼을 눌렀을 때 바로 대결이 시작됩니다!',
-      ],
-    });
+    if (!selectedGame || !selectedGame.playable) {
+      sound.playError();
+      showToast(
+        `${selectedGame ? selectedGame.name : '선택한 게임'}은(는) ${
+          selectedGame?.stage || '다음'
+        }단계에서 추가됩니다. 지금은 오목 또는 커넥트4를 선택해 주세요!`,
+        'error',
+        4000
+      );
+      return;
+    }
+
+    if (state.mode === 'allrounder') {
+      sound.playError();
+      showToast('종합 대결 모드는 6단계에서 추가됩니다. 단판/3판/5판을 선택해 주세요!', 'error', 3600);
+      return;
+    }
+
+    try {
+      showView('game');
+      matchController.startAsHost(state, {
+        omokTimeoutRule: state.omokTimeoutRule,
+      });
+    } catch (err) {
+      showView('room');
+      sound.playError();
+      showToast(err.message || '게임을 시작할 수 없습니다.', 'error');
+    }
   });
 
   // 호스트 방 설정 변경
@@ -458,6 +499,11 @@ function bindEvents() {
   dom.selectGame.addEventListener('change', () => {
     sound.playClick();
     roomManager.updateSettings({ gameId: dom.selectGame.value });
+  });
+
+  dom.selectOmokTimeout.addEventListener('change', () => {
+    sound.playClick();
+    roomManager.updateSettings({ omokTimeoutRule: dom.selectOmokTimeout.value });
   });
 
   // 방 상태 구독
@@ -473,7 +519,16 @@ function bindEvents() {
       return;
     }
 
+    if (event?.type === 'remote_event' && event.envelope) {
+      if (event.envelope.type === 'match:start') {
+        showView('game');
+      }
+      matchController.handleRemoteEvent(event.envelope, state);
+      return;
+    }
+
     if (event?.type === 'host_closed') {
+      matchController.destroy();
       sound.playError();
       roomManager.leaveRoom({ notifyRemote: false }).then(() => {
         setRoomCodeInUrl(null);
@@ -488,6 +543,7 @@ function bindEvents() {
     }
 
     if (event?.type === 'left') {
+      matchController.destroy();
       setRoomCodeInUrl(null);
       updatePingIndicator(false);
       showView('home');
@@ -501,15 +557,29 @@ function bindEvents() {
     } else if (event?.type === 'ready_changed') {
       sound.playReady(event.ready);
       appendRoomLog(event.message);
-    } else if (event?.type === 'opponent_left' || event?.type === 'opponent_timeout') {
-      sound.playError();
-      showToast(event.message, 'error');
-      appendRoomLog(event.message);
+    } else if (event?.type === 'opponent_timeout') {
+      if (matchController.isActive()) {
+        matchController.handleOpponentDisconnectTimeout(
+          '상대방이 30초 안에 재접속하지 않아 승리 처리되었습니다.'
+        );
+      } else {
+        sound.playError();
+        showToast(event.message, 'error');
+        appendRoomLog(event.message);
+      }
+    } else if (event?.type === 'opponent_left') {
+      if (matchController.isActive()) {
+        matchController.handleOpponentDisconnectTimeout('상대방이 방을 나가 승리 처리되었습니다.');
+      } else {
+        sound.playError();
+        showToast(event.message, 'error');
+        appendRoomLog(event.message);
+      }
     } else if (event?.type === 'log' && event.message) {
       appendRoomLog(event.message);
     }
 
-    if (state.code) {
+    if (state.code && !matchController.isActive()) {
       renderRoom(state);
     }
   });
@@ -586,8 +656,11 @@ function renderRoom(state) {
   const bothPresent = Boolean(state.host?.online && state.guest?.online);
   const bothReady = Boolean(bothPresent && state.host?.ready && state.guest?.ready);
 
+  const selectedGameObj = getGameById(state.gameId);
+  const canPlaySelected = Boolean(selectedGameObj?.playable && state.mode !== 'allrounder');
+
   dom.btnStartMatch.hidden = !isHost;
-  dom.btnStartMatch.disabled = !bothReady;
+  dom.btnStartMatch.disabled = !bothReady || !canPlaySelected;
 
   if (!bothPresent) {
     dom.roomStatusTitle.textContent = '상대방 입장을 기다리고 있습니다';
@@ -597,18 +670,26 @@ function renderRoom(state) {
     dom.roomStatusTitle.textContent = '두 명이 모두 입장했습니다!';
     dom.roomStatusDesc.textContent =
       '양쪽 모두 "준비 완료" 버튼을 누르면 호스트가 대결을 시작할 수 있습니다.';
+  } else if (!canPlaySelected) {
+    dom.roomStatusTitle.textContent = '플레이 가능한 게임을 선택해 주세요';
+    dom.roomStatusDesc.textContent = isHost
+      ? '현재 2단계에서는 오목과 커넥트4(단판/3판/5판)를 바로 플레이할 수 있습니다.'
+      : '호스트가 플레이 가능한 게임을 선택하기를 기다리고 있습니다.';
   } else {
     dom.roomStatusTitle.textContent = '양쪽 모두 준비 완료!';
     dom.roomStatusDesc.textContent = isHost
-      ? '"대결 시작" 버튼을 눌러 1단계 동기화 완료를 확인하세요.'
+      ? '"대결 시작" 버튼을 누르면 3초 카운트다운 후 바로 시작됩니다!'
       : '호스트가 대결을 시작하기를 기다리고 있습니다.';
   }
 
   // 방 설정 (호스트만 조작 가능)
   dom.selectMode.value = state.mode;
   dom.selectGame.value = state.gameId;
+  dom.selectOmokTimeout.value = state.omokTimeoutRule || 'random';
   dom.selectMode.disabled = !isHost;
   dom.selectGame.disabled = !isHost;
+  dom.selectOmokTimeout.disabled = !isHost;
+  dom.omokRuleGroup.hidden = state.gameId !== 'omok';
   dom.settingsLockNote.textContent = isHost ? '호스트 권한 · 변경 시 즉시 동기화' : '호스트만 변경 가능';
 
   const game = getGameById(state.gameId);
