@@ -208,15 +208,17 @@ export function registerGame(plugin) {
     throw new Error(`게임 플러그인(${plugin?.id || 'unknown'}) 필수 항목 누락: ${missing.join(', ')}`);
   }
 
-  gameMap.set(plugin.id, {
-    duration: '1~2분',
-    description: '',
-    controls: '',
-    networkType: plugin.category === 'turn' ? 'turn' : 'realtime',
-    ...plugin,
-    categoryLabel: CATEGORY_LABELS[plugin.category] || plugin.category,
-    playable: true,
-  });
+  // 클래스 인스턴스의 prototype 메서드(init, start, render 등)가 사라지지 않도록 원본 인스턴스에 메타데이터를 보강합니다.
+  if (!plugin.duration) plugin.duration = '1~2분';
+  if (!plugin.description) plugin.description = '';
+  if (!plugin.controls) plugin.controls = '';
+  if (!plugin.networkType) {
+    plugin.networkType = plugin.category === 'turn' ? 'turn' : 'realtime';
+  }
+  plugin.categoryLabel = CATEGORY_LABELS[plugin.category] || plugin.category;
+  plugin.playable = true;
+
+  gameMap.set(plugin.id, plugin);
 }
 
 export function getGames(filter = 'all') {

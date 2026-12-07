@@ -134,8 +134,9 @@ class Connect4Game {
 
   _resizeCanvas() {
     if (!this.canvas || !this.g) return;
-    const maxW = Math.min(window.innerWidth - 36, 560);
-    const maxH = Math.max(260, window.innerHeight - 330);
+    const parentW = this.canvas.parentElement?.clientWidth || window.innerWidth - 40;
+    const maxW = Math.min(parentW, 560);
+    const maxH = Math.max(240, window.innerHeight - 330);
     const ratio = ROWS / COLS;
 
     let w = maxW;
@@ -145,8 +146,8 @@ class Connect4Game {
       w = Math.round(h / ratio);
     }
 
-    this.canvasW = Math.max(280, w);
-    this.canvasH = Math.max(240, h);
+    this.canvasW = Math.max(260, w);
+    this.canvasH = Math.max(222, h);
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.canvas.style.width = `${this.canvasW}px`;
@@ -159,12 +160,14 @@ class Connect4Game {
 
   _colFromPointer(e) {
     const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0) return this.selectedCol;
     const x = e.clientX - rect.left;
     const col = Math.floor((x / rect.width) * COLS);
     return Math.max(0, Math.min(COLS - 1, col));
   }
 
   _handlePointerMove(e) {
+    if (e.pointerType === 'touch') return;
     if (this.finished || this.currentTurn !== this.ctx.myRole) return;
     const col = this._colFromPointer(e);
     if (col !== this.selectedCol) {
@@ -228,6 +231,12 @@ class Connect4Game {
     if (this.finished) return;
 
     if (event.type === 'c4:drop') {
+      // 이전 디스크 낙하 애니메이션이 아직 끝나는 중이면 먼저 착지 완료시켜 차례 꼬임 방지
+      if (this.fallingDisc) {
+        this._finalizeDrop(this.fallingDisc);
+        if (this.finished) return;
+      }
+
       const { col, turnIndex } = event.payload || {};
       const actor = event.role;
 
@@ -237,11 +246,6 @@ class Connect4Game {
 
       const row = this._findAvailableRow(col);
       if (row === -1) return;
-
-      // 이전 애니메이션이 아주 잠깐 남아있다면 즉시 완료
-      if (this.fallingDisc) {
-        this._finalizeDrop(this.fallingDisc);
-      }
 
       this._startDropAnimation(col, row, actor);
     }

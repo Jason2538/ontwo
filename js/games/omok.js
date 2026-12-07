@@ -126,9 +126,10 @@ class OmokGame {
 
   _resizeCanvas() {
     if (!this.canvas || !this.g) return;
-    const vw = Math.min(window.innerWidth - 40, 560);
-    const vh = Math.max(280, window.innerHeight - 290);
-    const size = Math.max(280, Math.floor(Math.min(vw, vh)));
+    const parentW = this.canvas.parentElement?.clientWidth || window.innerWidth - 48;
+    const vw = Math.min(parentW, 560);
+    const vh = Math.max(260, window.innerHeight - 290);
+    const size = Math.max(260, Math.floor(Math.min(vw, vh)));
     this.boardPx = size;
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -148,8 +149,9 @@ class OmokGame {
 
   _coordsFromPointer(e) {
     const rect = this.canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const x = ((e.clientX - rect.left) / rect.width) * this.boardPx;
+    const y = ((e.clientY - rect.top) / rect.height) * this.boardPx;
     const { pad, step } = this._gridMetrics();
     const col = Math.round((x - pad) / step);
     const row = Math.round((y - pad) / step);
@@ -158,6 +160,7 @@ class OmokGame {
   }
 
   _handlePointerMove(e) {
+    if (e.pointerType === 'touch') return;
     if (this.finished || this.currentTurn !== this.ctx.myRole) return;
     const cell = this._coordsFromPointer(e);
     if (cell && this.board[cell.row][cell.col] === 0) {

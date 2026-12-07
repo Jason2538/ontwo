@@ -42,6 +42,7 @@ class NetworkManager {
 
     this.roomCode = null;
     this.playerId = getOrCreatePlayerId();
+    this.connId = null;
     this.role = null;
     this.presencePayload = null;
 
@@ -259,6 +260,7 @@ class NetworkManager {
     await this.disconnectRoomChannel();
 
     this.roomCode = code;
+    this.connId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     this.role = role;
     this.outSeq = 0;
     this.lastSeqBySender.clear();
@@ -335,6 +337,7 @@ class NetworkManager {
       seq: this.outSeq,
       ordered,
       senderId: this.playerId,
+      connId: this.connId,
       role: this.role,
       ts: Date.now(),
       payload,
@@ -687,11 +690,12 @@ class NetworkManager {
     }
 
     if (envelope.ordered !== false && typeof envelope.seq === 'number') {
-      const prevSeq = this.lastSeqBySender.get(envelope.senderId) || 0;
+      const senderKey = `${envelope.senderId}:${envelope.connId || 'default'}`;
+      const prevSeq = this.lastSeqBySender.get(senderKey) || 0;
       if (envelope.seq <= prevSeq) {
         return;
       }
-      this.lastSeqBySender.set(envelope.senderId, envelope.seq);
+      this.lastSeqBySender.set(senderKey, envelope.seq);
     }
 
     this.handlers.onEvent(envelope);
