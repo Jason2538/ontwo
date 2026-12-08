@@ -1,5 +1,5 @@
 /**
- * DUEL ARENA 메인 진입점 (21종 미니게임, 방 생성/입장, 빠른 매칭, 종합 대결, 이모티콘·채팅)
+ * DUEL ARENA 메인 진입점 (41종 미니게임: 2인 21종 + 3인 전용 20종, 빠른 매칭, 종합 대결, 이모티콘·채팅)
  */
 import { matchController } from './core/match.js';
 import { network } from './core/network.js';
@@ -38,20 +38,27 @@ const dom = {
 
   inputNickname: document.getElementById('input-nickname'),
   btnRandomNick: document.getElementById('btn-random-nick'),
+  createModeBtns: [
+    document.getElementById('create-mode-2p'),
+    document.getElementById('create-mode-3p'),
+  ].filter(Boolean),
   btnCreateRoom: document.getElementById('btn-create-room'),
   formJoinRoom: document.getElementById('form-join-room'),
   inputRoomCode: document.getElementById('input-room-code'),
   btnJoinRoom: document.getElementById('btn-join-room'),
   btnQuickMatch: document.getElementById('btn-quick-match'),
 
+  catalogPlayerBtns: Array.from(document.querySelectorAll('[data-catalog-players]')),
   filterBtns: Array.from(document.querySelectorAll('.filter-btn')),
 
   // 방 화면 요소
   btnLeaveRoom: document.getElementById('btn-leave-room'),
+  roomCapBadge: document.getElementById('room-cap-badge'),
   roomCodeDisplay: document.getElementById('room-code-display'),
   btnCopyCode: document.getElementById('btn-copy-code'),
   btnCopyLink: document.getElementById('btn-copy-link'),
 
+  versusBoard: document.getElementById('versus-board'),
   slotHost: document.getElementById('slot-host'),
   hostEmoteSlot: document.getElementById('host-emote-slot'),
   hostPresenceText: document.getElementById('host-presence-text'),
@@ -65,6 +72,14 @@ const dom = {
   guestAvatar: document.getElementById('guest-avatar'),
   guestName: document.getElementById('guest-name'),
   guestReadyState: document.getElementById('guest-ready-state'),
+
+  vsDivider2: document.getElementById('vs-divider-2'),
+  slotGuest2: document.getElementById('slot-guest2'),
+  guest2EmoteSlot: document.getElementById('guest2-emote-slot'),
+  guest2PresenceText: document.getElementById('guest2-presence-text'),
+  guest2Avatar: document.getElementById('guest2-avatar'),
+  guest2Name: document.getElementById('guest2-name'),
+  guest2ReadyState: document.getElementById('guest2-ready-state'),
 
   roomStatusTitle: document.getElementById('room-heading'),
   roomStatusDesc: document.getElementById('room-status-desc'),
@@ -89,7 +104,10 @@ const dom = {
   inputRoomChat: document.getElementById('input-room-chat'),
 };
 
+let selectedCreatePlayers = 2;
+let activeCatalogPlayers = 2;
 let activeFilter = 'all';
+let lastSelectGameCap = null;
 let isBusy = false;
 let lastEmoteSentAt = 0;
 
@@ -101,8 +119,9 @@ function init() {
   initSoundUI();
   initConnectionNotice();
   initNickname();
+  updateCreateModeUI();
   initCatalog();
-  initGameSelect();
+  populateGameSelect(2);
   bindEvents();
   handleInviteQueryParam();
 }
@@ -121,7 +140,6 @@ function initConnectionNotice() {
   const titleStrong = document.createElement('strong');
 
   if (network.getMode() === 'supabase') {
-    // 정상 설정 상태에서는 배너를 숨기되, 초대 링크 진입 시에만 깔끔하게 유지
     dom.connectionNotice.hidden = true;
     return;
   }
@@ -129,11 +147,11 @@ function initConnectionNotice() {
   dom.connectionNotice.hidden = false;
 
   if (cfg.code === 'NOT_CONFIGURED') {
-    titleStrong.textContent = '로컬 2탭 테스트 모드 (친구 기기와 연결 불가)';
+    titleStrong.textContent = '로컬 멀티탭 테스트 모드 (친구 기기와 연결 불가)';
     textWrap.append(
       titleStrong,
       document.createTextNode(
-        ' · 현재 js/config.js에 Supabase 주소와 anon 키가 비어 있어 같은 브라우저 탭끼리만 연결됩니다. GitHub Pages에서 친구와 붙으려면 js/config.js를 수정해 다시 올려주세요.'
+        ' · 현재 js/config.js에 Supabase 주소와 anon 키가 비어 있어 같은 브라우저 탭끼리만 연결됩니다. GitHub Pages에서 친구들과 붙으려면 js/config.js를 수정해 다시 올려주세요.'
       )
     );
   } else {
@@ -217,23 +235,66 @@ function getValidatedNickname() {
   return nick;
 }
 
-function initCatalog() {
-  renderCatalogForFilter(activeFilter);
+function updateCreateModeUI() {
+  dom.createModeBtns.forEach((btn) => {
+    const cap = Number(btn.dataset.players) === 3 ? 3 : 2;
+    btn.classList.toggle('is-active', cap === selectedCreatePlayers);
+  });
+  if (!isBusy) {
+    dom.btnCreateRoom.textContent =
+      selectedCreatePlayers === 3 ? '3인 새 방 만들기' : '2인 새 방 만들기';
+  }
+  dom.btnQuickMatch.textContent =
+    selectedCreatePlayers === 3
+      ? '⚡ 빠른 매칭 (3인 1:1:1 대기열)'
+      : '⚡ 빠른 매칭 (2인 1:1 대기열)';
 }
 
-function renderCatalogForFilter(filter) {
+function initCatalog() {
+  renderCatalogForFilter(activeFilter, activeCatalogPlayers);
+}
+
+function updateFilterCounts(players) {
+  const allCount = getGames('all', players).length;
+  const turnCount = getGames('turn', players).length;
+  const rtCount = getGames('realtime', players).length;
+  const rxCount = getGames('reaction', players).length;
+  const labels = {
+    all: `전체 ${allCount}`,
+    turn: `턴제·두뇌 ${turnCount}`,
+    realtime: `실시간·아케이드 ${rtCount}`,
+    reaction: `반응·스피드 ${rxCount}`,
+  };
+  dom.filterBtns.forEach((btn) => {
+    const key = btn.dataset.filter;
+    if (labels[key]) btn.textContent = labels[key];
+  });
+}
+
+function renderCatalogForFilter(filter, players = activeCatalogPlayers) {
   activeFilter = filter;
+  activeCatalogPlayers = players === 3 ? 3 : 2;
+
+  dom.catalogPlayerBtns.forEach((btn) => {
+    const match = Number(btn.dataset.catalogPlayers) === activeCatalogPlayers;
+    btn.classList.toggle('is-active', match);
+    btn.setAttribute('aria-selected', String(match));
+  });
+
+  updateFilterCounts(activeCatalogPlayers);
+
   dom.filterBtns.forEach((btn) => {
     const isMatch = btn.dataset.filter === filter;
     btn.classList.toggle('is-active', isMatch);
     btn.setAttribute('aria-selected', String(isMatch));
   });
 
-  renderGameCatalog(getGames(filter), (game) => {
+  renderGameCatalog(getGames(filter, activeCatalogPlayers), (game) => {
     sound.playClick();
+    const gameCap = game.players === 3 ? 3 : 2;
     const meta = document.createElement('div');
     meta.className = 'modal-meta-line';
-    meta.textContent = `${game.categoryLabel} · 예상 ${game.duration} · 레벨 제한 없음`;
+    meta.textContent = `${gameCap}인 전용 · ${game.categoryLabel} · 예상 ${game.duration}`;
 
     const controls = document.createElement('p');
     controls.style.margin = '0';
@@ -248,11 +309,11 @@ function renderCatalogForFilter(filter) {
       actions: [
         { label: '닫기', variant: 'secondary', onClick: closeModal },
         {
-          label: '이 게임으로 방 만들기',
+          label: `이 게임으로 ${gameCap}인 방 만들기`,
           variant: 'primary',
           onClick: async () => {
             closeModal();
-            await createRoomWithGame(game.id);
+            await createRoomWithGame(game.id, gameCap);
           },
         },
       ],
@@ -260,9 +321,13 @@ function renderCatalogForFilter(filter) {
   });
 }
 
-function initGameSelect() {
+function populateGameSelect(maxPlayers = 2) {
+  const cap = maxPlayers === 3 ? 3 : 2;
+  if (lastSelectGameCap === cap) return;
+  lastSelectGameCap = cap;
+
   dom.selectGame.innerHTML = '';
-  getGames('all').forEach((game) => {
+  getGames('all', cap).forEach((game) => {
     const option = document.createElement('option');
     option.value = game.id;
     option.textContent = `${game.icon} ${game.name} (${game.categoryLabel})`;
@@ -283,7 +348,6 @@ function handleInviteQueryParam() {
 // ============================================================================
 
 function bindEvents() {
-  // 상단 브랜드 클릭
   dom.brandLink.addEventListener('click', (e) => {
     e.preventDefault();
     if (roomManager.getState().code) {
@@ -293,7 +357,6 @@ function bindEvents() {
     }
   });
 
-  // 상단 내비게이션
   dom.navLinks.forEach((btn) => {
     btn.addEventListener('click', () => {
       sound.playClick();
@@ -316,19 +379,36 @@ function bindEvents() {
     });
   });
 
-  // 음소거 토글
   dom.btnSoundToggle.addEventListener('click', () => {
     sound.toggleMute();
     initSoundUI();
   });
 
-  // 랜덤 닉네임
   dom.btnRandomNick.addEventListener('click', () => {
     sound.playClick();
     dom.inputNickname.value = generateRandomNickname();
   });
 
-  // 방 코드 대문자·허용문자 자동 정리
+  // 로비 2인 / 3인 모드 전환
+  dom.createModeBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      sound.playClick();
+      selectedCreatePlayers = Number(btn.dataset.players) === 3 ? 3 : 2;
+      updateCreateModeUI();
+      // 카탈로그 탭도 같이 맞춰주면 직관적
+      renderCatalogForFilter('all', selectedCreatePlayers);
+    });
+  });
+
+  // 카탈로그 2인 / 3인 탭 전환
+  dom.catalogPlayerBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      sound.playClick();
+      const cap = Number(btn.dataset.catalogPlayers) === 3 ? 3 : 2;
+      renderCatalogForFilter('all', cap);
+    });
+  });
+
   dom.inputRoomCode.addEventListener('input', () => {
     dom.inputRoomCode.value = dom.inputRoomCode.value
       .toUpperCase()
@@ -336,12 +416,13 @@ function bindEvents() {
       .slice(0, 5);
   });
 
-  // 방 만들기
+  // 방 만들기 (선택된 2인/3인 반영)
   dom.btnCreateRoom.addEventListener('click', () => {
-    createRoomWithGame('omok');
+    const defaultGame = selectedCreatePlayers === 3 ? 'p3_sumo' : 'omok';
+    createRoomWithGame(defaultGame, selectedCreatePlayers);
   });
 
-  // 방 코드로 입장
+  // 방 코드로 입장 (2인/3인 방 자동 감지)
   dom.formJoinRoom.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (isBusy) return;
@@ -366,7 +447,7 @@ function bindEvents() {
       showView('room');
       updatePingIndicator(true, null);
       renderRoom(roomState);
-      showToast(`방 ${roomState.code}에 입장했습니다!`, 'success');
+      showToast(`${roomState.maxPlayers}인 방 ${roomState.code}에 입장했습니다!`, 'success');
     } catch (err) {
       sound.playError();
       showToast(err.message || '방 입장에 실패했습니다.', 'error', 4200);
@@ -375,26 +456,30 @@ function bindEvents() {
     }
   });
 
-  // 빠른 매칭 (실시간 대기열)
+  // 빠른 매칭 (2인 또는 3인 대기열)
   dom.btnQuickMatch.addEventListener('click', () => {
     if (isBusy) return;
     const nickname = getValidatedNickname();
     if (!nickname) return;
 
+    const targetPlayers = selectedCreatePlayers === 3 ? 3 : 2;
     sound.playClick();
+
     const statusLine = document.createElement('p');
     statusLine.style.margin = '0';
-    statusLine.textContent = '다른 플레이어가 빠른 매칭을 누를 때까지 기다리는 중... (현재 대기자 1명)';
+    statusLine.textContent = `${targetPlayers}명이 모일 때까지 기다리는 중... (현재 대기자 1/${targetPlayers}명)`;
 
     const tipLine = document.createElement('p');
     tipLine.style.margin = '0';
     tipLine.style.fontSize = '0.84rem';
     tipLine.style.color = 'var(--text-muted)';
     tipLine.textContent =
-      '테스트 팁: 폰과 PC 두 기기(또는 브라우저 두 탭)에서 동시에 빠른 매칭을 누르면 바로 연결됩니다!';
+      targetPlayers === 3
+        ? '테스트 팁: 3개의 기기(또는 브라우저 3개 탭)에서 "3인 대결"을 고르고 빠른 매칭을 누르면 자동 입장됩니다!'
+        : '테스트 팁: 폰과 PC 두 기기(또는 브라우저 두 탭)에서 동시에 빠른 매칭을 누르면 바로 연결됩니다!';
 
     openModal({
-      title: '⚡ 빠른 매칭 찾는 중...',
+      title: `⚡ ${targetPlayers}인 빠른 매칭 찾는 중...`,
       bodyElements: [statusLine, tipLine],
       onClose: () => {
         network.stopQuickMatch();
@@ -413,14 +498,20 @@ function bindEvents() {
 
     network.startQuickMatch({
       name: nickname,
+      maxPlayers: targetPlayers,
       onQueueUpdate: (count) => {
-        statusLine.textContent = `상대방을 찾는 중입니다... (현재 대기자 ${Math.max(1, count)}명)`;
+        statusLine.textContent = `참가자를 찾는 중입니다... (현재 대기자 ${Math.max(1, count)}/${targetPlayers}명)`;
       },
-      onMatchHost: async (opponent, notifyCode) => {
-        statusLine.textContent = `${opponent?.name || '상대방'}님과 매칭되었습니다! 방을 생성하는 중...`;
+      onMatchHost: async (opponents, notifyCode) => {
+        const oppList = Array.isArray(opponents) ? opponents : [opponents];
+        const names = oppList.map((o) => o?.name || '참가자').join(', ');
+        statusLine.textContent = `${names}님과 매칭 완료! ${targetPlayers}인 방을 생성하는 중...`;
         try {
           clearRoomLog();
-          const roomState = await roomManager.createRoom(nickname);
+          const roomState = await roomManager.createRoom(nickname, {
+            maxPlayers: targetPlayers,
+            gameId: targetPlayers === 3 ? 'p3_sumo' : 'omok',
+          });
           notifyCode(roomState.code);
           closeModal({ silent: true });
           sound.playJoin();
@@ -428,7 +519,7 @@ function bindEvents() {
           showView('room');
           updatePingIndicator(true, null);
           renderRoom(roomState);
-          showToast(`빠른 매칭 성사! 방 ${roomState.code}에서 대결을 시작하세요.`, 'success');
+          showToast(`${targetPlayers}인 빠른 매칭 성사! 방 ${roomState.code}에서 대결하세요.`, 'success');
         } catch (err) {
           network.stopQuickMatch();
           closeModal({ silent: true });
@@ -436,16 +527,17 @@ function bindEvents() {
           showToast(err.message || '빠른 매칭 방 생성에 실패했습니다.', 'error');
         }
       },
-      onMatchGuest: async (roomCode) => {
+      onMatchGuest: async (roomCode, myIdx = 0) => {
         statusLine.textContent = `매칭 성사! 방 ${roomCode}에 자동 입장하는 중...`;
         try {
-          await new Promise((r) => setTimeout(r, 400));
+          // 3인 동시 입장 충돌 방지를 위해 순번별 미세 지연
+          await new Promise((r) => setTimeout(r, 380 + myIdx * 420));
           clearRoomLog();
           let roomState;
           try {
             roomState = await roomManager.joinRoom(roomCode, nickname);
           } catch {
-            await new Promise((r) => setTimeout(r, 600));
+            await new Promise((r) => setTimeout(r, 650));
             roomState = await roomManager.joinRoom(roomCode, nickname);
           }
           closeModal({ silent: true });
@@ -454,7 +546,7 @@ function bindEvents() {
           showView('room');
           updatePingIndicator(true, null);
           renderRoom(roomState);
-          showToast(`빠른 매칭 성공! 방 ${roomState.code}에 입장했습니다.`, 'success');
+          showToast(`빠른 매칭 성공! ${roomState.maxPlayers}인 방 ${roomState.code}에 입장했습니다.`, 'success');
         } catch (err) {
           closeModal({ silent: true });
           sound.playError();
@@ -473,7 +565,7 @@ function bindEvents() {
   dom.filterBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
       sound.playClick();
-      renderCatalogForFilter(btn.dataset.filter);
+      renderCatalogForFilter(btn.dataset.filter, activeCatalogPlayers);
     });
   });
 
@@ -495,7 +587,7 @@ function bindEvents() {
     const { code } = roomManager.getState();
     if (!code) return;
     const link = buildInviteUrl(code);
-    await copyToClipboard(link, '초대 링크를 복사했습니다. 친구에게 붙여넣어 보내세요!');
+    await copyToClipboard(link, '초대 링크를 복사했습니다. 친구들에게 붙여넣어 보내세요!');
   });
 
   // 준비 완료 토글
@@ -528,7 +620,7 @@ function bindEvents() {
     },
   });
 
-  // 대결 시작 (호스트 → 실제 게임 플러그인 실행)
+  // 대결 시작 (호스트)
   dom.btnStartMatch.addEventListener('click', () => {
     const state = roomManager.getState();
     if (!roomManager.canStartMatch()) return;
@@ -585,13 +677,13 @@ function bindEvents() {
     sound.playClick();
   });
 
-  // 종합 대결 랜덤 3 / 5 / 7개 빠른 선택 (호스트)
+  // 종합 대결 랜덤 3 / 5 / 7개 빠른 선택 (호스트 — 현재 방 인원용 게임 풀에서 선택)
   dom.arRandomBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
       const state = roomManager.getState();
       if (state.myRole !== 'host') return;
       const count = Number(btn.dataset.arRandom) || 3;
-      const pool = getGames('all')
+      const pool = getGames('all', state.maxPlayers)
         .filter((g) => g.playable)
         .map((g) => g.id);
       for (let i = pool.length - 1; i > 0; i -= 1) {
@@ -688,7 +780,7 @@ function bindEvents() {
     } else if (event?.type === 'opponent_timeout') {
       if (matchController.isActive()) {
         matchController.handleOpponentDisconnectTimeout(
-          '상대방이 30초 안에 재접속하지 않아 승리 처리되었습니다.'
+          '참가자가 30초 안에 재접속하지 않아 경기가 종료되었습니다.'
         );
       } else {
         sound.playError();
@@ -697,7 +789,7 @@ function bindEvents() {
       }
     } else if (event?.type === 'opponent_left') {
       if (matchController.isActive()) {
-        matchController.handleOpponentDisconnectTimeout('상대방이 방을 나가 승리 처리되었습니다.');
+        matchController.handleOpponentDisconnectTimeout('참가자가 방을 나가 경기가 종료되었습니다.');
       } else {
         sound.playError();
         showToast(event.message, 'error');
@@ -712,68 +804,108 @@ function bindEvents() {
     }
   });
 
-  // 브라우저 닫기 전 호스트/게스트 알림 시도
+  // 브라우저 닫기 전 알림
   window.addEventListener('beforeunload', () => {
     const { code, myRole, myName } = roomManager.getState();
     if (!code) return;
     if (myRole === 'host') {
       network.send('room:host_closed', { reason: '호스트가 브라우저를 닫았습니다.' });
-    } else if (myRole === 'guest') {
-      network.send('room:guest_left', { name: myName });
+    } else if (myRole === 'guest' || myRole === 'guest2') {
+      network.send('room:guest_left', { name: myName, role: myRole });
     }
   });
 }
 
 // ============================================================================
-// 방 화면 렌더링
+// 방 화면 렌더링 (2인 / 3인 자동 전환)
 // ============================================================================
 
+function renderPlayerSlot({
+  slotEl,
+  avatarEl,
+  nameEl,
+  readyEl,
+  presenceEl,
+  player,
+  isSelf,
+  disconnectSeconds,
+  emptyTitle,
+}) {
+  if (!slotEl) return;
+  if (player) {
+    slotEl.classList.remove('is-empty');
+    slotEl.classList.toggle('is-ready', Boolean(player.ready));
+    avatarEl.textContent = player.name.charAt(0).toUpperCase();
+    nameEl.textContent = isSelf ? `${player.name} (나)` : player.name;
+    readyEl.textContent = player.ready ? '준비 완료 ✓' : '준비 대기 중';
+    presenceEl.textContent = player.online
+      ? '접속 중'
+      : disconnectSeconds !== null
+        ? `재접속 대기 ${disconnectSeconds}초`
+        : '연결 끊김';
+    presenceEl.className = `presence-text ${player.online ? 'is-online' : 'is-warning'}`;
+  } else {
+    slotEl.classList.add('is-empty');
+    slotEl.classList.remove('is-ready');
+    avatarEl.textContent = '?';
+    nameEl.textContent = emptyTitle;
+    readyEl.textContent = '방 코드나 초대 링크를 보내주세요';
+    presenceEl.textContent = '대기 중';
+    presenceEl.className = 'presence-text';
+  }
+}
+
 function renderRoom(state) {
+  const is3P = state.maxPlayers === 3;
+  populateGameSelect(state.maxPlayers);
+
   dom.roomCodeDisplay.textContent = state.code || '-----';
+  if (dom.roomCapBadge) {
+    dom.roomCapBadge.textContent = is3P ? '3인 방' : '2인 방';
+    dom.roomCapBadge.classList.toggle('is-3p', is3P);
+  }
   dom.transportModeLabel.textContent = network.getModeLabel();
 
-  // 호스트 슬롯
-  if (state.host) {
-    dom.slotHost.classList.remove('is-empty');
-    dom.slotHost.classList.toggle('is-ready', Boolean(state.host.ready));
-    dom.hostAvatar.textContent = state.host.name.charAt(0).toUpperCase();
-    dom.hostName.textContent =
-      state.myRole === 'host' ? `${state.host.name} (나)` : state.host.name;
-    dom.hostReadyState.textContent = state.host.ready ? '준비 완료 ✓' : '준비 대기 중';
-    dom.hostPresenceText.textContent = state.host.online
-      ? '접속 중'
-      : state.opponentDisconnectSeconds !== null
-        ? `재접속 대기 ${state.opponentDisconnectSeconds}초`
-        : '오프라인';
-    dom.hostPresenceText.className = `presence-text ${
-      state.host.online ? 'is-online' : 'is-warning'
-    }`;
-  }
+  if (dom.versusBoard) dom.versusBoard.classList.toggle('is-3p', is3P);
+  if (dom.vsDivider2) dom.vsDivider2.hidden = !is3P;
+  if (dom.slotGuest2) dom.slotGuest2.hidden = !is3P;
 
-  // 게스트 슬롯
-  if (state.guest) {
-    dom.slotGuest.classList.remove('is-empty');
-    dom.slotGuest.classList.toggle('is-ready', Boolean(state.guest.ready));
-    dom.guestAvatar.textContent = state.guest.name.charAt(0).toUpperCase();
-    dom.guestName.textContent =
-      state.myRole === 'guest' ? `${state.guest.name} (나)` : state.guest.name;
-    dom.guestReadyState.textContent = state.guest.ready ? '준비 완료 ✓' : '준비 대기 중';
-    dom.guestPresenceText.textContent = state.guest.online
-      ? '접속 중'
-      : state.opponentDisconnectSeconds !== null
-        ? `재접속 대기 ${state.opponentDisconnectSeconds}초`
-        : '연결 끊김';
-    dom.guestPresenceText.className = `presence-text ${
-      state.guest.online ? 'is-online' : 'is-warning'
-    }`;
-  } else {
-    dom.slotGuest.classList.add('is-empty');
-    dom.slotGuest.classList.remove('is-ready');
-    dom.guestAvatar.textContent = '?';
-    dom.guestName.textContent = '친구를 기다리는 중';
-    dom.guestReadyState.textContent = '방 코드나 초대 링크를 보내주세요';
-    dom.guestPresenceText.textContent = '대기 중';
-    dom.guestPresenceText.className = 'presence-text';
+  renderPlayerSlot({
+    slotEl: dom.slotHost,
+    avatarEl: dom.hostAvatar,
+    nameEl: dom.hostName,
+    readyEl: dom.hostReadyState,
+    presenceEl: dom.hostPresenceText,
+    player: state.host,
+    isSelf: state.myRole === 'host',
+    disconnectSeconds: state.opponentDisconnectSeconds,
+    emptyTitle: '대기 중...',
+  });
+
+  renderPlayerSlot({
+    slotEl: dom.slotGuest,
+    avatarEl: dom.guestAvatar,
+    nameEl: dom.guestName,
+    readyEl: dom.guestReadyState,
+    presenceEl: dom.guestPresenceText,
+    player: state.guest,
+    isSelf: state.myRole === 'guest',
+    disconnectSeconds: state.opponentDisconnectSeconds,
+    emptyTitle: '친구를 기다리는 중',
+  });
+
+  if (is3P) {
+    renderPlayerSlot({
+      slotEl: dom.slotGuest2,
+      avatarEl: dom.guest2Avatar,
+      nameEl: dom.guest2Name,
+      readyEl: dom.guest2ReadyState,
+      presenceEl: dom.guest2PresenceText,
+      player: state.guest2,
+      isSelf: state.myRole === 'guest2',
+      disconnectSeconds: state.opponentDisconnectSeconds,
+      emptyTitle: '3번째 친구 대기 중',
+    });
   }
 
   // 버튼 및 상태 메시지
@@ -781,8 +913,16 @@ function renderRoom(state) {
   dom.btnToggleReady.className = state.myReady ? 'btn-secondary btn-lg' : 'btn-primary btn-lg';
 
   const isHost = state.myRole === 'host';
-  const bothPresent = Boolean(state.host?.online && state.guest?.online);
-  const bothReady = Boolean(bothPresent && state.host?.ready && state.guest?.ready);
+  const onlineCount =
+    (state.host?.online ? 1 : 0) +
+    (state.guest?.online ? 1 : 0) +
+    (is3P && state.guest2?.online ? 1 : 0);
+  const allPresent = onlineCount >= state.maxPlayers;
+  const allReady =
+    allPresent &&
+    Boolean(state.host?.ready) &&
+    Boolean(state.guest?.ready) &&
+    (!is3P || Boolean(state.guest2?.ready));
 
   const isAllrounder = state.mode === 'allrounder';
   const pickedList = Array.isArray(state.allrounderGames) ? state.allrounderGames : [];
@@ -792,23 +932,23 @@ function renderRoom(state) {
     : Boolean(selectedGameObj?.playable);
 
   dom.btnStartMatch.hidden = !isHost;
-  dom.btnStartMatch.disabled = !bothReady || !canPlaySelected;
+  dom.btnStartMatch.disabled = !allReady || !canPlaySelected;
 
-  if (!bothPresent) {
-    dom.roomStatusTitle.textContent = '상대방 입장을 기다리고 있습니다';
+  if (!allPresent) {
+    dom.roomStatusTitle.textContent = `참가자 입장을 기다리고 있습니다 (${onlineCount}/${state.maxPlayers}명)`;
     dom.roomStatusDesc.textContent =
-      '초대 링크 복사 버튼을 눌러 폰이나 다른 PC 브라우저에서 열어 보세요.';
-  } else if (!bothReady) {
-    dom.roomStatusTitle.textContent = '두 명이 모두 입장했습니다!';
+      '초대 링크 복사 버튼을 눌러 친구들의 폰이나 PC 브라우저에서 열어 보세요.';
+  } else if (!allReady) {
+    dom.roomStatusTitle.textContent = `${state.maxPlayers}명이 모두 입장했습니다!`;
     dom.roomStatusDesc.textContent =
-      '양쪽 모두 "준비 완료" 버튼을 누르면 호스트가 대결을 시작할 수 있습니다.';
+      '모두 "준비 완료" 버튼을 누르면 호스트가 대결을 시작할 수 있습니다.';
   } else if (!canPlaySelected) {
     dom.roomStatusTitle.textContent = '종합 대결 게임을 3~7개 선택해 주세요';
     dom.roomStatusDesc.textContent = isHost
       ? `현재 ${pickedList.length}개 선택됨 · 3~7개 게임을 고르면 대결을 시작할 수 있습니다.`
       : '호스트가 종합 대결 게임 목록을 고르고 있습니다.';
   } else {
-    dom.roomStatusTitle.textContent = '양쪽 모두 준비 완료!';
+    dom.roomStatusTitle.textContent = `${state.maxPlayers}명 전원 준비 완료!`;
     dom.roomStatusDesc.textContent = isHost
       ? '"대결 시작" 버튼을 누르면 3초 카운트다운 후 바로 시작됩니다!'
       : '호스트가 대결을 시작하기를 기다리고 있습니다.';
@@ -824,15 +964,19 @@ function renderRoom(state) {
 
   dom.singleGameGroup.hidden = isAllrounder;
   dom.allrounderPanel.hidden = !isAllrounder;
-  dom.omokRuleGroup.hidden = isAllrounder ? !pickedList.includes('omok') : state.gameId !== 'omok';
+  dom.omokRuleGroup.hidden = is3P
+    ? true
+    : isAllrounder
+      ? !pickedList.includes('omok')
+      : state.gameId !== 'omok';
   dom.settingsLockNote.textContent = isHost ? '호스트 권한 · 변경 시 즉시 동기화' : '호스트만 변경 가능';
 
   if (isAllrounder) {
-    renderAllrounderPicker(pickedList, isHost);
+    renderAllrounderPicker(pickedList, isHost, state.maxPlayers);
     dom.selectedGamePreview.innerHTML = '';
     const titleEl = document.createElement('div');
     titleEl.className = 'preview-title';
-    titleEl.textContent = `🏆 종합 대결 (${pickedList.length}종 연속 승부)`;
+    titleEl.textContent = `🏆 ${is3P ? '3인 ' : ''}종합 대결 (${pickedList.length}종 연속 승부)`;
 
     const metaEl = document.createElement('div');
     metaEl.className = 'preview-meta';
@@ -858,7 +1002,7 @@ function renderRoom(state) {
 
       const metaEl = document.createElement('div');
       metaEl.className = 'preview-meta';
-      metaEl.textContent = `${game.categoryLabel} · ${game.duration}`;
+      metaEl.textContent = `${game.players || 2}인 게임 · ${game.categoryLabel} · ${game.duration}`;
 
       const descEl = document.createElement('p');
       descEl.className = 'preview-text';
@@ -873,14 +1017,14 @@ function renderRoom(state) {
   }
 }
 
-function renderAllrounderPicker(pickedList, isHost) {
+function renderAllrounderPicker(pickedList, isHost, maxPlayers = 2) {
   dom.allrounderCount.textContent = `${pickedList.length} / 7 선택 (최소 3개)`;
   dom.arRandomBtns.forEach((b) => {
     b.disabled = !isHost;
   });
 
   dom.allrounderGameList.innerHTML = '';
-  getGames('all').forEach((game) => {
+  getGames('all', maxPlayers).forEach((game) => {
     const selected = pickedList.includes(game.id);
     const chip = document.createElement('button');
     chip.type = 'button';
@@ -908,7 +1052,12 @@ function renderAllrounderPicker(pickedList, isHost) {
 }
 
 function showFloatingEmote(role, emoji) {
-  const slot = role === 'host' ? dom.hostEmoteSlot : dom.guestEmoteSlot;
+  const slot =
+    role === 'host'
+      ? dom.hostEmoteSlot
+      : role === 'guest2'
+        ? dom.guest2EmoteSlot
+        : dom.guestEmoteSlot;
   if (!slot) return;
   slot.innerHTML = '';
   const bubble = document.createElement('div');
@@ -933,7 +1082,8 @@ function appendChatLine(role, name, text) {
 
   const msgWrap = document.createElement('span');
   const nameSpan = document.createElement('span');
-  nameSpan.className = `chat-msg-name ${role === 'host' ? 'is-host' : 'is-guest'}`;
+  const roleCls = role === 'host' ? 'is-host' : role === 'guest2' ? 'is-guest2' : 'is-guest';
+  nameSpan.className = `chat-msg-name ${roleCls}`;
   nameSpan.textContent = `${name}:`;
   msgWrap.append(nameSpan, document.createTextNode(` ${text}`));
 
@@ -949,15 +1099,16 @@ function appendChatLine(role, name, text) {
 // 유틸리티
 // ============================================================================
 
-async function createRoomWithGame(gameId = 'omok') {
+async function createRoomWithGame(gameId = 'omok', maxPlayers = 2) {
   if (isBusy) return;
   const nickname = getValidatedNickname();
   if (!nickname) return;
 
+  const cap = maxPlayers === 3 ? 3 : 2;
   setBusy(true, '방 만드는 중...');
   try {
     clearRoomLog();
-    const roomState = await roomManager.createRoom(nickname, { gameId });
+    const roomState = await roomManager.createRoom(nickname, { gameId, maxPlayers: cap });
     sound.playJoin();
     setRoomCodeInUrl(roomState.code);
     showView('room');
@@ -965,7 +1116,7 @@ async function createRoomWithGame(gameId = 'omok') {
     renderRoom(roomState);
     const chosen = getGameById(gameId);
     showToast(
-      `방 ${roomState.code} 생성 완료!${chosen ? ` (${chosen.icon} ${chosen.name})` : ''}`,
+      `${cap}인 방 ${roomState.code} 생성 완료!${chosen ? ` (${chosen.icon} ${chosen.name})` : ''}`,
       'success'
     );
   } catch (err) {
@@ -989,7 +1140,12 @@ function setBusy(busy, label = '') {
   isBusy = busy;
   dom.btnCreateRoom.disabled = busy;
   dom.btnJoinRoom.disabled = busy;
-  dom.btnCreateRoom.textContent = busy && label === '방 만드는 중...' ? label : '새 방 만들기';
+  dom.btnCreateRoom.textContent =
+    busy && label === '방 만드는 중...'
+      ? label
+      : selectedCreatePlayers === 3
+        ? '3인 새 방 만들기'
+        : '2인 새 방 만들기';
   dom.btnJoinRoom.textContent = busy && label === '입장 중...' ? label : '방 입장';
 }
 
@@ -999,7 +1155,7 @@ function confirmLeaveRoom() {
     title: '방에서 나가시겠습니까?',
     bodyElements: [
       isHost
-        ? '호스트가 나가면 방이 닫히고 상대방에게도 종료 안내가 표시됩니다.'
+        ? '호스트가 나가면 방이 닫히고 모든 참가자에게 종료 안내가 표시됩니다.'
         : '방을 나가면 로비 화면으로 돌아갑니다.',
     ],
     actions: [
@@ -1023,7 +1179,6 @@ async function copyToClipboard(text, successMsg) {
     sound.playClick();
     showToast(successMsg, 'success');
   } catch {
-    // 구형/권한 제한 브라우저용 폴백
     const temp = document.createElement('textarea');
     temp.value = text;
     temp.style.position = 'fixed';

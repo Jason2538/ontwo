@@ -1,5 +1,5 @@
 /**
- * 매치 컨트롤러 (단판 / 3판 2선승 / 5판 3선승 / 종합 대결 올라운더 + 동점 서든데스 + 결과 폭죽 + 재대결)
+ * 매치 컨트롤러 (2인·3인 통합 지원 / 단판·3판2선승·5판3선승·종합대결 + 동점 서든데스 + 누적 재대결 + 폭죽)
  */
 import { network } from './network.js';
 import { sound } from './sound.js';
@@ -13,10 +13,24 @@ const MODE_META = {
   allrounder: { label: '종합 대결', targetWins: null },
 };
 
-const SUDDEN_DEATH_POOL = ['reaction', 'rps', 'mathsprint'];
+const SUDDEN_DEATH_POOL_2P = ['reaction', 'rps', 'mathsprint'];
+const SUDDEN_DEATH_POOL_3P = ['p3_reaction', 'p3_mathsprint', 'p3_oddman'];
+
+const PLAYER_COLORS = {
+  host: '#22d3ee',
+  guest: '#fb7185',
+  guest2: '#fbbf24',
+};
+
+const ROLE_LABELS = {
+  host: '호스트 · P1',
+  guest: '게스트 · P2',
+  guest2: '게스트 · P3',
+};
 
 function formatScore(n) {
-  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+  const num = Number(n) || 0;
+  return Number.isInteger(num) ? String(num) : num.toFixed(1);
 }
 
 class MatchController {
@@ -50,7 +64,10 @@ class MatchController {
     const wrapped = { ...payload, _ackId: ackId };
     network.send(type, wrapped, { ordered: false });
 
+    const expectedPeers = this.session && this.session.maxPlayers === 3 ? 2 : 1;
     let attempts = 1;
+    const ackedRoles = new Set();
+
     const timer = setInterval(() => {
       if (!this.session || attempts >= 5) {
         this._clearAck(ackId);
@@ -60,27 +77,39 @@ class MatchController {
       network.send(type, wrapped, { ordered: false });
     }, 850);
 
-    this.pendingAcks.set(ackId, timer);
+    this.pendingAcks.set(ackId, { timer, ackedRoles, expectedPeers });
+  }
+
+  _handleAck(ackId, fromRole) {
+    const entry = this.pendingAcks.get(ackId);
+    if (!entry) return;
+    if (fromRole) {
+      entry.ackedRoles.add(fromRole);
+    }
+    if (!fromRole || entry.ackedRoles.size >= entry.expectedPeers) {
+      this._clearAck(ackId);
+    }
   }
 
   _clearAck(ackId) {
-    const timer = this.pendingAcks.get(ackId);
-    if (timer) {
-      clearInterval(timer);
+    const entry = this.pendingAcks.get(ackId);
+    if (entry) {
+      clearInterval(entry.timer);
       this.pendingAcks.delete(ackId);
     }
   }
 
   _clearAllAcks() {
-    for (const timer of this.pendingAcks.values()) {
-      clearInterval(timer);
+    for (const entry of this.pendingAcks.values()) {
+      clearInterval(entry.timer);
     }
     this.pendingAcks.clear();
   }
 
-  _sendAck(ackId) {
+  _sendAck(ackId, roleOverride = null) {
     if (!ackId) return;
-    network.send('match:ack', { ackId }, { ordered: false });
+    const fromRole = roleOverride || this.session?.myRole || null;
+    network.send('match:ack', { ackId, fromRole }, { ordered: false });
   }
 
   // --------------------------------------------------------------------------
@@ -88,6 +117,8 @@ class MatchController {
   // --------------------------------------------------------------------------
 
   startAsHost(roomState, options = {}) {
+    const maxPlayers = roomState.maxPlayers === 3 ? 3 : 2;
+    const roles = maxPlayers === 3 ? ['host', 'guest', 'guest2'] : ['host', 'guest'];
     const modeKey = MODE_META[roomState.mode] ? roomState.mode : 'single';
     let gameQueue = [roomState.gameId];
 
@@ -105,17 +136,27 @@ class MatchController {
     }
 
     const matchId = `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const firstTurn = Math.random() < 0.5 ? 'host' : 'guest';
+    const firstTurn = roles[Math.floor(Math.random() * roles.length)];
+    const carry = options.carryScore || { host: 0, guest: 0, guest2: 0, draws: 0, streak: 1 };
 
     const payload = {
       matchId,
+      maxPlayers,
       gameId: gameQueue[0],
       gameQueue,
       mode: modeKey,
       firstTurn,
       omokTimeoutRule: options.omokTimeoutRule || 'random',
       hostName: roomState.host?.name || '호스트',
-      guestName: roomState.guest?.name || '게스트',
+      guestName: roomState.guest?.name || '게스트 P2',
+      guest2Name: maxPlayers === 3 ? roomState.guest2?.name || '게스트 P3' : '',
+      carryScore: {
+        host: Number(carry.host) || 0,
+        guest: Number(carry.guest) || 0,
+        guest2: Number(carry.guest2) || 0,
+        draws: Number(carry.draws) || 0,
+        streak: Number(carry.streak) || 1,
+      },
     };
 
     network.updateRoomRecord(roomState.code, { status: 'playing' });
@@ -131,13 +172,13 @@ class MatchController {
     const { type, payload } = envelope;
 
     if (type === 'match:ack') {
-      if (payload?.ackId) this._clearAck(payload.ackId);
+      if (payload?.ackId) this._handleAck(payload.ackId, payload.fromRole || envelope.role);
       return true;
     }
 
     if (type === 'match:start') {
-      this._sendAck(payload?._ackId);
-      if (roomState.myRole !== 'guest') return true;
+      this._sendAck(payload?._ackId, roomState.myRole);
+      if (roomState.myRole === 'host') return true;
       if (this.session && this.session.matchId === payload?.matchId) return true;
       this._beginSession(roomState, payload);
       return true;
@@ -152,8 +193,16 @@ class MatchController {
 
       this.session.round = payload.round;
       this.session.firstTurn = payload.firstTurn;
-      this.session.hostScore = payload.hostScore;
-      this.session.guestScore = payload.guestScore;
+      if (payload.scores) {
+        this.session.scores = {
+          host: Number(payload.scores.host) || 0,
+          guest: Number(payload.scores.guest) || 0,
+          guest2: Number(payload.scores.guest2) || 0,
+        };
+      } else {
+        this.session.scores.host = Number(payload.hostScore) || 0;
+        this.session.scores.guest = Number(payload.guestScore) || 0;
+      }
       this.session.isSuddenDeath = Boolean(payload.isSuddenDeath);
 
       if (payload.gameId) {
@@ -166,7 +215,7 @@ class MatchController {
     }
 
     if (type === 'match:abort_to_room') {
-      showToast(payload?.message || '상대방이 대기실로 돌아갔습니다.');
+      showToast(payload?.message || '참가자가 대기실로 돌아갔습니다.');
       this.destroy();
       this.callbacks.onReturnToRoom();
       return true;
@@ -174,7 +223,10 @@ class MatchController {
 
     if (type === 'match:rematch_vote') {
       if (payload?.matchId !== this.session.matchId) return true;
-      this.session.remoteRematch = true;
+      const voterRole = payload?.role || envelope.role;
+      if (voterRole) {
+        this.session.rematchVotes.add(voterRole);
+      }
       this._updateRematchUI();
       this._checkRematchReady(roomState);
       return true;
@@ -220,12 +272,18 @@ class MatchController {
 
   handleOpponentDisconnectTimeout(reasonText) {
     if (!this.session || this.session.phase === 'result') return;
-    const winner = this.session.myRole;
+    const s = this.session;
+    const winner = s.myRole;
+    const roundAdd = { host: 0, guest: 0, guest2: 0 };
+    roundAdd[winner] = 1;
     this._finishMatch({
       winner,
-      scoreA: this.session.hostScore + (winner === 'host' ? 1 : 0),
-      scoreB: this.session.guestScore + (winner === 'guest' ? 1 : 0),
-      reason: reasonText || '상대방 접속 종료 (30초 초과)',
+      scores: {
+        host: s.scores.host + roundAdd.host,
+        guest: s.scores.guest + roundAdd.guest,
+        guest2: s.scores.guest2 + roundAdd.guest2,
+      },
+      reason: reasonText || '참가자 접속 종료 (30초 초과)',
     });
   }
 
@@ -236,6 +294,8 @@ class MatchController {
   _beginSession(roomState, config) {
     this.destroy();
 
+    const maxPlayers = config.maxPlayers === 3 || roomState.maxPlayers === 3 ? 3 : 2;
+    const roles = maxPlayers === 3 ? ['host', 'guest', 'guest2'] : ['host', 'guest'];
     const modeInfo = MODE_META[config.mode] || MODE_META.single;
     const queue =
       Array.isArray(config.gameQueue) && config.gameQueue.length > 0
@@ -244,12 +304,31 @@ class MatchController {
     const game = getGameById(queue[0]);
     if (!game || !game.playable) return;
 
+    const carry = config.carryScore || {};
+    const carryScores = {
+      host: Number(carry.host) || 0,
+      guest: Number(carry.guest) || 0,
+      guest2: Number(carry.guest2) || 0,
+    };
+    const carryDraws = Number(carry.draws) || 0;
+    const streak = Math.max(1, Number(carry.streak) || 1);
+
+    const playerNames = {
+      host: config.hostName || roomState.host?.name || '호스트',
+      guest: config.guestName || roomState.guest?.name || '게스트 P2',
+      guest2: config.guest2Name || roomState.guest2?.name || '게스트 P3',
+    };
+
     this.session = {
       matchId: config.matchId,
       roomCode: roomState.code,
+      maxPlayers,
+      roles,
       myRole: roomState.myRole,
-      hostName: config.hostName || roomState.host?.name || '호스트',
-      guestName: config.guestName || roomState.guest?.name || '게스트',
+      hostName: playerNames.host,
+      guestName: playerNames.guest,
+      guest2Name: playerNames.guest2,
+      playerNames,
       game,
       gameQueue: queue,
       modeKey: config.mode,
@@ -259,13 +338,16 @@ class MatchController {
       round: 1,
       isSuddenDeath: false,
       firstTurn: config.firstTurn || 'host',
-      hostScore: 0,
-      guestScore: 0,
+      scores: { host: 0, guest: 0, guest2: 0 },
+      carryScores,
+      carryDraws,
+      streak,
+      totalScores: { ...carryScores },
+      totalDraws: carryDraws,
       startedAt: Date.now(),
       phase: 'countdown',
       roundSettled: false,
-      myRematch: false,
-      remoteRematch: false,
+      rematchVotes: new Set(),
       eventCounter: 0,
       roomStateRef: roomState,
     };
@@ -274,9 +356,16 @@ class MatchController {
     this._startRoundCountdown();
   }
 
+  _formatScoreSummary(scoreMap) {
+    const s = this.session;
+    if (!s) return '0 : 0';
+    return s.roles.map((r) => formatScore(scoreMap[r])).join(' : ');
+  }
+
   _renderShell() {
     if (!this.stageEl || !this.session) return;
     const s = this.session;
+    const is3P = s.maxPlayers === 3;
 
     this.stageEl.innerHTML = '';
 
@@ -293,8 +382,9 @@ class MatchController {
     backBtn.addEventListener('click', () => {
       sound.playClick();
       if (this.session && this.session.phase !== 'result') {
+        const myDisplay = s.playerNames[s.myRole] || '참가자';
         network.send('match:abort_to_room', {
-          message: `${s.myRole === 'host' ? s.hostName : s.guestName} 님이 대결을 종료하고 대기실로 이동했습니다.`,
+          message: `${myDisplay} 님이 대결을 종료하고 대기실로 이동했습니다.`,
         });
       }
       this.destroy();
@@ -318,32 +408,49 @@ class MatchController {
     left.append(backBtn, titleBlock);
 
     const scoreboard = document.createElement('div');
-    scoreboard.className = 'match-scoreboard';
+    scoreboard.className = `match-scoreboard${is3P ? ' is-3p' : ''}`;
 
-    const hostEl = document.createElement('div');
-    hostEl.className = 'score-player is-host';
-    const hostNameSpan = document.createElement('span');
-    hostNameSpan.className = 'score-player-name';
-    hostNameSpan.textContent = s.myRole === 'host' ? `${s.hostName}(나)` : s.hostName;
-    hostEl.append(hostNameSpan);
+    if (is3P) {
+      s.roles.forEach((r) => {
+        const chip = document.createElement('div');
+        chip.className = `score-player is-${r}`;
+        const nSpan = document.createElement('span');
+        nSpan.className = 'score-player-name';
+        nSpan.textContent = s.myRole === r ? `${s.playerNames[r]}(나)` : s.playerNames[r];
+        const vSpan = document.createElement('span');
+        vSpan.className = 'score-player-val';
+        vSpan.id = `hud-score-${r}`;
+        vSpan.textContent = '0';
+        chip.append(nSpan, vSpan);
+        scoreboard.appendChild(chip);
+      });
+    } else {
+      const hostEl = document.createElement('div');
+      hostEl.className = 'score-player is-host';
+      const hostNameSpan = document.createElement('span');
+      hostNameSpan.className = 'score-player-name';
+      hostNameSpan.textContent = s.myRole === 'host' ? `${s.hostName}(나)` : s.hostName;
+      hostEl.append(hostNameSpan);
 
-    const scoreNum = document.createElement('div');
-    scoreNum.className = 'score-numbers';
-    scoreNum.id = 'hud-score-numbers';
-    scoreNum.textContent = `${formatScore(s.hostScore)} : ${formatScore(s.guestScore)}`;
+      const scoreNum = document.createElement('div');
+      scoreNum.className = 'score-numbers';
+      scoreNum.id = 'hud-score-numbers';
+      scoreNum.textContent = '0 : 0';
 
-    const guestEl = document.createElement('div');
-    guestEl.className = 'score-player is-guest';
-    const guestNameSpan = document.createElement('span');
-    guestNameSpan.className = 'score-player-name';
-    guestNameSpan.textContent = s.myRole === 'guest' ? `${s.guestName}(나)` : s.guestName;
-    guestEl.append(guestNameSpan);
+      const guestEl = document.createElement('div');
+      guestEl.className = 'score-player is-guest';
+      const guestNameSpan = document.createElement('span');
+      guestNameSpan.className = 'score-player-name';
+      guestNameSpan.textContent = s.myRole === 'guest' ? `${s.guestName}(나)` : s.guestName;
+      guestEl.append(guestNameSpan);
 
-    scoreboard.append(hostEl, scoreNum, guestEl);
+      scoreboard.append(hostEl, scoreNum, guestEl);
+    }
 
     const rightMeta = document.createElement('div');
     rightMeta.className = 'match-mode-meta';
-    rightMeta.textContent = `방 ${s.roomCode}`;
+    rightMeta.id = 'hud-right-meta';
+    rightMeta.textContent = `${is3P ? '3인 ' : ''}방 ${s.roomCode}`;
 
     hud.append(left, scoreboard, rightMeta);
 
@@ -357,24 +464,59 @@ class MatchController {
   _updateHud() {
     if (!this.session) return;
     const s = this.session;
+    const is3P = s.maxPlayers === 3;
     const nameEl = document.getElementById('hud-game-name');
     const roundMeta = document.getElementById('hud-round-meta');
-    const scoreNum = document.getElementById('hud-score-numbers');
+    const rightMeta = document.getElementById('hud-right-meta');
+
+    const streakPrefix = s.streak > 1 ? `재대결 ${s.streak}차전 · ` : '';
 
     if (nameEl) {
       nameEl.textContent = `${s.game.icon} ${s.game.name}`;
     }
     if (roundMeta) {
       if (s.isSuddenDeath) {
-        roundMeta.textContent = '종합 대결 · 동점 서든데스 결승!';
+        roundMeta.textContent = `${streakPrefix}종합 대결 · 동점 서든데스 결승!`;
       } else if (s.modeKey === 'allrounder') {
-        roundMeta.textContent = `종합 대결 · ${s.round} / ${s.gameQueue.length} 게임`;
+        roundMeta.textContent = `${streakPrefix}종합 대결 · ${s.round} / ${s.gameQueue.length} 게임`;
+      } else if (s.modeKey === 'single') {
+        roundMeta.textContent =
+          s.streak > 1 ? `단판 승부 · 재대결 ${s.streak}차전 (점수 누적)` : '단판 승부 · 1라운드';
       } else {
-        roundMeta.textContent = `${s.modeLabel} · ${s.round}라운드 (먼저 ${s.targetWins}승)`;
+        roundMeta.textContent = `${streakPrefix}${s.modeLabel} · ${s.round}라운드 (먼저 ${s.targetWins}승)`;
       }
     }
-    if (scoreNum) {
-      scoreNum.textContent = `${formatScore(s.hostScore)} : ${formatScore(s.guestScore)}`;
+
+    const showCumulative = s.modeKey === 'single' || s.modeKey === 'allrounder';
+    const displayMap = {
+      host: showCumulative ? s.carryScores.host + s.scores.host : s.scores.host,
+      guest: showCumulative ? s.carryScores.guest + s.scores.guest : s.scores.guest,
+      guest2: showCumulative ? s.carryScores.guest2 + s.scores.guest2 : s.scores.guest2,
+    };
+
+    if (is3P) {
+      s.roles.forEach((r) => {
+        const el = document.getElementById(`hud-score-${r}`);
+        if (el) el.textContent = formatScore(displayMap[r]);
+      });
+    } else {
+      const scoreNum = document.getElementById('hud-score-numbers');
+      if (scoreNum) {
+        scoreNum.textContent = `${formatScore(displayMap.host)} : ${formatScore(displayMap.guest)}`;
+      }
+    }
+
+    if (rightMeta) {
+      if (s.streak > 1 && !showCumulative) {
+        const cumMap = {
+          host: s.carryScores.host + s.scores.host,
+          guest: s.carryScores.guest + s.scores.guest,
+          guest2: s.carryScores.guest2 + s.scores.guest2,
+        };
+        rightMeta.textContent = `누적 ${this._formatScoreSummary(cumMap)} · 방 ${s.roomCode}`;
+      } else {
+        rightMeta.textContent = `${is3P ? '3인 ' : ''}방 ${s.roomCode}`;
+      }
     }
   }
 
@@ -390,7 +532,7 @@ class MatchController {
     shell.innerHTML = '';
 
     const s = this.session;
-    const firstPlayerName = s.firstTurn === 'host' ? s.hostName : s.guestName;
+    const firstPlayerName = s.playerNames[s.firstTurn] || s.hostName;
 
     const card = document.createElement('div');
     card.className = 'countdown-card';
@@ -401,9 +543,11 @@ class MatchController {
       bannerNote ||
       (s.isSuddenDeath
         ? '⚡ 동점 서든데스 최종 결승!'
-        : s.modeKey === 'allrounder'
-          ? `종합 대결 · ${s.round} / ${s.gameQueue.length}번째 게임`
-          : `${s.modeLabel} · ${s.round}라운드 준비`);
+        : s.streak > 1 && s.round === 1
+          ? `🔥 재대결 ${s.streak}차전 · 누적 ${this._formatScoreSummary(s.carryScores)} 이어서 진행!`
+          : s.modeKey === 'allrounder'
+            ? `종합 대결 · ${s.round} / ${s.gameQueue.length}번째 게임`
+            : `${s.modeLabel} · ${s.round}라운드 준비`);
 
     const title = document.createElement('h2');
     title.className = 'countdown-title';
@@ -464,11 +608,17 @@ class MatchController {
     const ctx = {
       container: shell,
       roomCode: s.roomCode,
+      maxPlayers: s.maxPlayers,
+      roles: [...s.roles],
       myRole: s.myRole,
-      myName: s.myRole === 'host' ? s.hostName : s.guestName,
+      myName: s.playerNames[s.myRole] || '플레이어',
       opponentName: s.myRole === 'host' ? s.guestName : s.hostName,
       hostName: s.hostName,
       guestName: s.guestName,
+      guest2Name: s.guest2Name,
+      playerNames: { ...s.playerNames },
+      playerColors: { ...PLAYER_COLORS },
+      getPlayerName: (role) => s.playerNames[role] || role,
       roundNumber: s.round,
       firstTurnRole: s.firstTurn,
       options: {
@@ -521,6 +671,16 @@ class MatchController {
     this.pendingGameEvents = remaining;
   }
 
+  _getLeadingRoles(scoreMap) {
+    const s = this.session;
+    if (!s) return [];
+    let best = -Infinity;
+    s.roles.forEach((r) => {
+      if (scoreMap[r] > best) best = scoreMap[r];
+    });
+    return s.roles.filter((r) => scoreMap[r] === best);
+  }
+
   _onRoundFinished(result) {
     if (!this.session || this.session.roundSettled) return;
     this.session.roundSettled = true;
@@ -530,15 +690,15 @@ class MatchController {
     const reason = result?.reason || '경기 종료';
 
     if (s.modeKey === 'allrounder') {
-      if (winner === 'host') s.hostScore += 1;
-      else if (winner === 'guest') s.guestScore += 1;
-      else {
-        s.hostScore += 0.5;
-        s.guestScore += 0.5;
+      if (s.roles.includes(winner)) {
+        s.scores[winner] += 1;
+      } else {
+        s.roles.forEach((r) => {
+          s.scores[r] += 0.5;
+        });
       }
-    } else {
-      if (winner === 'host') s.hostScore += 1;
-      else if (winner === 'guest') s.guestScore += 1;
+    } else if (s.roles.includes(winner)) {
+      s.scores[winner] += 1;
     }
 
     this._updateHud();
@@ -549,47 +709,40 @@ class MatchController {
 
     if (s.modeKey === 'allrounder') {
       if (s.isSuddenDeath) {
-        // 서든데스에서 승부가 갈리면 종료, 또 비기면 한 판 더
-        if (winner !== 'draw') {
+        if (s.roles.includes(winner)) {
           matchOver = true;
         } else {
           triggerSuddenDeath = true;
         }
       } else if (s.round >= s.gameQueue.length) {
-        if (s.hostScore !== s.guestScore) {
+        const leaders = this._getLeadingRoles(s.scores);
+        if (leaders.length === 1) {
           matchOver = true;
         } else {
           triggerSuddenDeath = true;
         }
       }
     } else {
-      matchOver =
-        s.modeKey === 'single' ||
-        s.hostScore >= s.targetWins ||
-        s.guestScore >= s.targetWins;
+      const anyReachedTarget = s.roles.some((r) => s.scores[r] >= s.targetWins);
+      matchOver = s.modeKey === 'single' || anyReachedTarget;
     }
 
     if (matchOver) {
-      const finalWinner =
-        s.hostScore > s.guestScore
-          ? 'host'
-          : s.guestScore > s.hostScore
-            ? 'guest'
-            : winner;
+      const leaders = this._getLeadingRoles(s.scores);
+      const finalWinner = leaders.length === 1 ? leaders[0] : winner;
 
       const finalReason =
         s.modeKey === 'allrounder'
           ? s.isSuddenDeath
             ? `서든데스 결승 승리! (${reason})`
-            : `종합 대결 ${s.gameQueue.length}종 합산 점수 ${formatScore(s.hostScore)} : ${formatScore(s.guestScore)}`
+            : `종합 대결 ${s.gameQueue.length}종 합산 점수 ${this._formatScoreSummary(s.scores)}`
           : reason;
 
       setTimeout(() => {
         if (!this.session || this.session.matchId !== s.matchId) return;
         this._finishMatch({
           winner: finalWinner,
-          scoreA: s.hostScore,
-          scoreB: s.guestScore,
+          scores: { ...s.scores },
           reason: finalReason,
         });
       }, 1100);
@@ -598,15 +751,14 @@ class MatchController {
 
     // 다음 라운드 / 다음 게임 / 서든데스 진행
     s.phase = 'between';
-    const winnerName =
-      winner === 'host' ? s.hostName : winner === 'guest' ? s.guestName : '무승부';
+    const winnerName = s.roles.includes(winner) ? s.playerNames[winner] : '무승부';
 
     showToast(
       triggerSuddenDeath
         ? '종합 점수 동점! 서든데스 결승전으로 넘어갑니다!'
         : winner === 'draw'
           ? `${s.round}라운드 무승부! 다음 대결을 준비합니다.`
-          : `${s.round}라운드 ${winnerName} 승리! (${formatScore(s.hostScore)} : ${formatScore(s.guestScore)})`,
+          : `${s.round}라운드 ${winnerName} 승리! (${this._formatScoreSummary(s.scores)})`,
       triggerSuddenDeath ? 'info' : winner === s.myRole ? 'success' : 'info',
       2600
     );
@@ -615,7 +767,8 @@ class MatchController {
       setTimeout(() => {
         if (!this.session || this.session.matchId !== s.matchId) return;
         s.round += 1;
-        s.firstTurn = s.firstTurn === 'host' ? 'guest' : 'host';
+        const curIdx = s.roles.indexOf(s.firstTurn);
+        s.firstTurn = s.roles[(curIdx + 1) % s.roles.length];
 
         let nextGameId = s.game.id;
         let bannerNote = `${s.round - 1}라운드 결과: ${
@@ -624,11 +777,12 @@ class MatchController {
 
         if (triggerSuddenDeath) {
           s.isSuddenDeath = true;
-          nextGameId = SUDDEN_DEATH_POOL[Math.floor(Math.random() * SUDDEN_DEATH_POOL.length)];
-          bannerNote = `⚡ 동점 (${formatScore(s.hostScore)}:${formatScore(s.guestScore)}) 서든데스 결승!`;
+          const pool = s.maxPlayers === 3 ? SUDDEN_DEATH_POOL_3P : SUDDEN_DEATH_POOL_2P;
+          nextGameId = pool[Math.floor(Math.random() * pool.length)];
+          bannerNote = `⚡ 동점 (${this._formatScoreSummary(s.scores)}) 서든데스 결승!`;
         } else if (s.modeKey === 'allrounder') {
           nextGameId = s.gameQueue[s.round - 1] || s.game.id;
-          bannerNote = `종합 대결 ${s.round} / ${s.gameQueue.length} · 현재 ${formatScore(s.hostScore)} : ${formatScore(s.guestScore)}`;
+          bannerNote = `종합 대결 ${s.round} / ${s.gameQueue.length} · 현재 ${this._formatScoreSummary(s.scores)}`;
         }
 
         const nextGame = getGameById(nextGameId);
@@ -640,8 +794,9 @@ class MatchController {
             matchId: s.matchId,
             round: s.round,
             firstTurn: s.firstTurn,
-            hostScore: s.hostScore,
-            guestScore: s.guestScore,
+            scores: { ...s.scores },
+            hostScore: s.scores.host,
+            guestScore: s.scores.guest,
             gameId: nextGameId,
             isSuddenDeath: s.isSuddenDeath,
             bannerNote,
@@ -654,18 +809,24 @@ class MatchController {
   }
 
   // --------------------------------------------------------------------------
-  // 최종 결과 화면 + 폭죽 + 재대결
+  // 최종 결과 화면 + 폭죽 + 누적 점수 재대결
   // --------------------------------------------------------------------------
 
-  _finishMatch({ winner, scoreA, scoreB, reason }) {
+  _finishMatch({ winner, scores, scoreA, scoreB, reason }) {
     if (!this.session) return;
     this._clearTimersAndPlugin();
     this._clearAllAcks();
 
     const s = this.session;
+    const is3P = s.maxPlayers === 3;
     s.phase = 'result';
-    s.myRematch = false;
-    s.remoteRematch = false;
+    s.rematchVotes = new Set();
+
+    const roundScores = scores || {
+      host: Number(scoreA) || 0,
+      guest: Number(scoreB) || 0,
+      guest2: 0,
+    };
 
     const elapsedSec = Math.max(1, Math.round((Date.now() - s.startedAt) / 1000));
     const minutes = Math.floor(elapsedSec / 60);
@@ -673,7 +834,16 @@ class MatchController {
     const durationText = minutes > 0 ? `${minutes}분 ${seconds}초` : `${seconds}초`;
 
     const isWin = winner === s.myRole;
-    const isDraw = winner === 'draw';
+    const isDraw = winner === 'draw' || !s.roles.includes(winner);
+
+    // 누적 재대결 점수 갱신
+    s.totalScores = {
+      host: s.carryScores.host + (Number(roundScores.host) || 0),
+      guest: s.carryScores.guest + (Number(roundScores.guest) || 0),
+      guest2: s.carryScores.guest2 + (Number(roundScores.guest2) || 0),
+    };
+    s.totalDraws = s.carryDraws + (isDraw ? 1 : 0);
+    this._updateHud();
 
     if (isWin) sound.playVictory();
     else if (!isDraw) sound.playDefeat();
@@ -699,59 +869,90 @@ class MatchController {
 
     const outcome = document.createElement('h2');
     outcome.className = `result-outcome ${isDraw ? 'is-draw' : isWin ? 'is-win' : 'is-lose'}`;
-    outcome.textContent =
-      s.modeKey === 'allrounder'
-        ? isDraw
-          ? '종합 무승부!'
-          : isWin
-            ? '종합 챔피언 등극!'
-            : '종합 대결 패배!'
-        : isDraw
-          ? '무승부!'
-          : isWin
-            ? '승리했습니다!'
-            : '아쉬운 패배!';
+    if (isDraw) {
+      outcome.textContent = s.modeKey === 'allrounder' ? '종합 무승부!' : '무승부!';
+    } else if (isWin) {
+      outcome.textContent = s.modeKey === 'allrounder' ? '종합 챔피언 등극!' : '1등 승리했습니다!';
+    } else {
+      const winnerName = s.playerNames[winner] || '우승자';
+      outcome.textContent = is3P ? `${winnerName} 님 우승!` : '아쉬운 패배!';
+    }
 
     const reasonEl = document.createElement('p');
     reasonEl.className = 'result-reason';
     reasonEl.textContent = reason;
 
     const scoreBox = document.createElement('div');
-    scoreBox.className = 'result-score-box';
+    scoreBox.className = `result-score-box${is3P ? ' is-3p' : ''}`;
 
-    const hostCol = document.createElement('div');
-    hostCol.className = 'result-player-col';
-    const hostLabel = document.createElement('span');
-    hostLabel.className = 'result-player-label';
-    hostLabel.textContent = '호스트 · P1';
-    const hostName = document.createElement('span');
-    hostName.className = 'result-player-name';
-    hostName.style.color = 'var(--accent-cyan)';
-    hostName.textContent = s.hostName;
-    hostCol.append(hostLabel, hostName);
+    if (is3P) {
+      s.roles.forEach((r) => {
+        const cell = document.createElement('div');
+        cell.className = `p3-score-cell${winner === r ? ' is-winner' : ''}`;
 
-    const bigScore = document.createElement('div');
-    bigScore.className = 'result-score-big';
-    bigScore.textContent = `${formatScore(scoreA)} : ${formatScore(scoreB)}`;
+        const lbl = document.createElement('span');
+        lbl.className = 'result-player-label';
+        lbl.textContent = ROLE_LABELS[r];
 
-    const guestCol = document.createElement('div');
-    guestCol.className = 'result-player-col';
-    const guestLabel = document.createElement('span');
-    guestLabel.className = 'result-player-label';
-    guestLabel.textContent = '게스트 · P2';
-    const guestName = document.createElement('span');
-    guestName.className = 'result-player-name';
-    guestName.style.color = 'var(--accent-coral)';
-    guestName.textContent = s.guestName;
-    guestCol.append(guestLabel, guestName);
+        const nm = document.createElement('span');
+        nm.className = 'result-player-name';
+        nm.style.color = PLAYER_COLORS[r];
+        nm.textContent = s.myRole === r ? `${s.playerNames[r]}(나)` : s.playerNames[r];
 
-    scoreBox.append(hostCol, bigScore, guestCol);
+        const val = document.createElement('span');
+        val.className = 'p3-score-val';
+        val.textContent = `${formatScore(s.totalScores[r])}점`;
+
+        cell.append(lbl, nm, val);
+        scoreBox.appendChild(cell);
+      });
+    } else {
+      const hostCol = document.createElement('div');
+      hostCol.className = 'result-player-col';
+      const hostLabel = document.createElement('span');
+      hostLabel.className = 'result-player-label';
+      hostLabel.textContent = '호스트 · P1';
+      const hostName = document.createElement('span');
+      hostName.className = 'result-player-name';
+      hostName.style.color = 'var(--accent-cyan)';
+      hostName.textContent = s.hostName;
+      hostCol.append(hostLabel, hostName);
+
+      const bigScore = document.createElement('div');
+      bigScore.className = 'result-score-big';
+      bigScore.textContent = `${formatScore(s.totalScores.host)} : ${formatScore(s.totalScores.guest)}`;
+
+      const guestCol = document.createElement('div');
+      guestCol.className = 'result-player-col';
+      const guestLabel = document.createElement('span');
+      guestLabel.className = 'result-player-label';
+      guestLabel.textContent = '게스트 · P2';
+      const guestName = document.createElement('span');
+      guestName.className = 'result-player-name';
+      guestName.style.color = 'var(--accent-coral)';
+      guestName.textContent = s.guestName;
+      guestCol.append(guestLabel, guestName);
+
+      scoreBox.append(hostCol, bigScore, guestCol);
+    }
+
+    const carryBanner = document.createElement('div');
+    carryBanner.className = 'result-carry-line';
+    if (s.streak > 1) {
+      carryBanner.textContent = `🔥 재대결 ${s.streak}차전 누적 점수 (${this._formatScoreSummary(
+        s.totalScores
+      )}${s.totalDraws > 0 ? ` · 무승부 ${s.totalDraws}회` : ''}) · 이번 판 ${this._formatScoreSummary(
+        roundScores
+      )}`;
+    } else {
+      carryBanner.textContent = '재대결을 누르면 현재 점수가 다음 판으로 그대로 이어집니다.';
+    }
 
     const stats = document.createElement('div');
     stats.className = 'result-stats-row';
     stats.textContent =
       s.modeKey === 'allrounder'
-        ? `🏆 종합 대결 (${s.gameQueue.length}종${s.isSuddenDeath ? ' + 서든데스' : ''}) · 소요 ${durationText}`
+        ? `🏆 ${is3P ? '3인 ' : ''}종합 대결 (${s.gameQueue.length}종${s.isSuddenDeath ? ' + 서든데스' : ''}) · 소요 ${durationText}`
         : `${s.game.icon} ${s.game.name} · ${s.modeLabel} · 총 ${s.round}라운드 · 소요 ${durationText}`;
 
     const rematchNote = document.createElement('p');
@@ -765,12 +966,16 @@ class MatchController {
     btnRematch.type = 'button';
     btnRematch.id = 'btn-result-rematch';
     btnRematch.className = 'btn-primary btn-lg';
-    btnRematch.textContent = '재대결';
+    btnRematch.textContent = '재대결 (점수 이어서)';
     btnRematch.addEventListener('click', () => {
-      if (!this.session || this.session.myRematch) return;
+      if (!this.session || this.session.rematchVotes.has(this.session.myRole)) return;
       sound.playReady(true);
-      this.session.myRematch = true;
-      network.send('match:rematch_vote', { matchId: this.session.matchId }, { ordered: false });
+      this.session.rematchVotes.add(this.session.myRole);
+      network.send(
+        'match:rematch_vote',
+        { matchId: this.session.matchId, role: this.session.myRole },
+        { ordered: false }
+      );
       this._updateRematchUI();
       this._checkRematchReady(this.session.roomStateRef);
     });
@@ -796,7 +1001,7 @@ class MatchController {
     });
 
     actions.append(btnRematch, btnOtherGame, btnLeave);
-    content.append(outcome, reasonEl, scoreBox, stats, rematchNote, actions);
+    content.append(outcome, reasonEl, scoreBox, carryBanner, stats, rematchNote, actions);
     card.appendChild(content);
     shell.appendChild(card);
 
@@ -807,32 +1012,47 @@ class MatchController {
 
   _updateRematchUI() {
     if (!this.session) return;
+    const s = this.session;
     const note = document.getElementById('result-rematch-note');
     const btn = document.getElementById('btn-result-rematch');
     if (!note || !btn) return;
 
-    if (this.session.myRematch && !this.session.remoteRematch) {
+    const totalNeeded = s.roles.length;
+    const votedCount = s.rematchVotes.size;
+    const iVoted = s.rematchVotes.has(s.myRole);
+
+    if (iVoted && votedCount < totalNeeded) {
       btn.disabled = true;
-      btn.textContent = '상대 수락 대기 중...';
-      note.textContent = '재대결을 요청했습니다. 상대방이 수락하면 바로 시작합니다.';
-    } else if (!this.session.myRematch && this.session.remoteRematch) {
-      btn.textContent = '재대결 수락하기';
-      note.textContent = '상대방이 재대결을 요청했습니다!';
+      btn.textContent = `재대결 수락 대기 (${votedCount}/${totalNeeded}명)`;
+      note.textContent =
+        '재대결을 요청했습니다. 모든 플레이어가 수락하면 현재 점수 그대로 바로 이어집니다.';
+    } else if (!iVoted && votedCount > 0) {
+      btn.textContent = `재대결 수락 (${votedCount}/${totalNeeded}명 · 점수 이어서)`;
+      note.textContent = '다른 플레이어가 점수 이어서 재대결을 요청했습니다!';
     }
   }
 
   _checkRematchReady(roomState) {
     if (!this.session) return;
-    if (this.session.myRematch && this.session.remoteRematch) {
-      if (this.session.myRole === 'host') {
+    const s = this.session;
+    if (s.rematchVotes.size >= s.roles.length) {
+      if (s.myRole === 'host') {
         const latestState = {
           ...roomState,
-          gameId: this.session.gameQueue[0],
-          mode: this.session.modeKey,
+          maxPlayers: s.maxPlayers,
+          gameId: s.gameQueue[0],
+          mode: s.modeKey,
         };
         this.startAsHost(latestState, {
-          omokTimeoutRule: this.session.omokTimeoutRule,
-          allrounderGames: this.session.gameQueue,
+          omokTimeoutRule: s.omokTimeoutRule,
+          allrounderGames: s.gameQueue,
+          carryScore: {
+            host: s.totalScores.host,
+            guest: s.totalScores.guest,
+            guest2: s.totalScores.guest2,
+            draws: s.totalDraws,
+            streak: s.streak + 1,
+          },
         });
       }
     }

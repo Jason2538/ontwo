@@ -148,7 +148,7 @@ class NetworkManager {
     if (changed) this._writeLocalRooms(rooms);
   }
 
-  async createRoomRecord({ code, hostName, gameId, mode }) {
+  async createRoomRecord({ code, hostName, gameId, mode, maxPlayers = 2 }) {
     await this.cleanupStaleRooms();
 
     const record = {
@@ -160,7 +160,7 @@ class NetworkManager {
       status: 'waiting',
       game_id: gameId,
       mode,
-      max_players: CONFIG.MAX_PLAYERS,
+      max_players: maxPlayers === 3 ? 3 : CONFIG.MAX_PLAYERS,
     };
 
     if (this.mode === 'supabase') {
@@ -256,7 +256,7 @@ class NetworkManager {
   // 실시간 채널 연결 (Broadcast + Presence)
   // --------------------------------------------------------------------------
 
-  async connectRoomChannel({ code, role, name, ready = false, trackImmediately = true }) {
+  async connectRoomChannel({ code, role, name, ready = false, maxPlayers = 2, trackImmediately = true }) {
     await this.disconnectRoomChannel();
 
     this.roomCode = code;
@@ -270,6 +270,7 @@ class NetworkManager {
           role,
           name,
           ready,
+          maxPlayers,
           joinedAt: Date.now(),
         }
       : null;
@@ -293,13 +294,14 @@ class NetworkManager {
     return [];
   }
 
-  async trackSelf({ role, name, ready = false }) {
+  async trackSelf({ role, name, ready = false, maxPlayers = 2 }) {
     this.role = role;
     this.presencePayload = {
       playerId: this.playerId,
       role,
       name,
       ready,
+      maxPlayers,
       joinedAt: Date.now(),
     };
     await this.updatePresence({});
@@ -398,16 +400,17 @@ class NetworkManager {
   // 빠른 매칭 대기열 (Supabase Realtime Presence / 로컬 BroadcastChannel)
   // --------------------------------------------------------------------------
 
-  startQuickMatch({ name, onMatchHost, onMatchGuest, onQueueUpdate, onError }) {
+  startQuickMatch({ name, maxPlayers = 2, onMatchHost, onMatchGuest, onQueueUpdate, onError }) {
     this.stopQuickMatch();
 
+    const targetCount = maxPlayers === 3 ? 3 : 2;
     const myId = this.playerId;
     const myJoinedAt = Date.now();
     let matched = false;
 
-    const checkPair = (entries, broadcastMatch) => {
-      if (matched || entries.length < 2) {
-        if (onQueueUpdate) onQueueUpdate(entries.length);
+    const checkGroup = (entries, broadcastMatch) => {
+      if (matched || entries.length < targetCount) {
+        if (onQueueUpdate) onQueueUpdate(entries.length, targetCount);
         return;
       }
       const sorted = [...entries].sort((a, b) => {
@@ -415,25 +418,41 @@ class NetworkManager {
         return String(a.playerId).localeCompare(String(b.playerId));
       });
 
-      const first = sorted[0];
-      const second = sorted[1];
+      const group = sorted.slice(0, targetCount);
+      const leader = group[0];
+      const followers = group.slice(1);
 
-      // 먼저 들어온 사람이 호스트가 되어 방을 생성하고 상대에게 방 코드를 전달
-      if (first.playerId === myId && second.playerId !== myId) {
+      if (leader.playerId === myId && followers.every((f) => f.playerId !== myId)) {
         matched = true;
-        onMatchHost(second, (roomCode) => {
+        onMatchHost(followers, (roomCode) => {
           broadcastMatch({
             hostId: myId,
-            targetId: second.playerId,
+            targetIds: followers.map((f) => f.playerId),
             roomCode,
+            maxPlayers: targetCount,
           });
           this.stopQuickMatch();
         });
       }
     };
 
+    const handleMatchedPayload = (payload) => {
+      if (matched || !payload || !payload.roomCode) return;
+      const targets = Array.isArray(payload.targetIds)
+        ? payload.targetIds
+        : payload.targetId
+          ? [payload.targetId]
+          : [];
+      const myIdx = targets.indexOf(myId);
+      if (myIdx !== -1) {
+        matched = true;
+        this.stopQuickMatch();
+        onMatchGuest(payload.roomCode, myIdx);
+      }
+    };
+
     if (this.mode === 'supabase' && this.supabase) {
-      const ch = this.supabase.channel('arena:quickmatch', {
+      const ch = this.supabase.channel(`arena:quickmatch:${targetCount}p`, {
         config: {
           broadcast: { self: false, ack: false },
           presence: { key: myId },
@@ -443,17 +462,12 @@ class NetworkManager {
       this._qmChannel = ch;
 
       ch.on('broadcast', { event: 'qm_matched' }, ({ payload }) => {
-        if (matched || !payload) return;
-        if (payload.targetId === myId && payload.roomCode) {
-          matched = true;
-          this.stopQuickMatch();
-          onMatchGuest(payload.roomCode);
-        }
+        handleMatchedPayload(payload);
       });
 
       ch.on('presence', { event: 'sync' }, () => {
         const entries = this._extractSupabaseParticipants(ch.presenceState());
-        checkPair(entries, (msg) => {
+        checkGroup(entries, (msg) => {
           ch.send({ type: 'broadcast', event: 'qm_matched', payload: msg });
         });
       });
@@ -469,8 +483,8 @@ class NetworkManager {
       return;
     }
 
-    // 로컬 2탭 테스트 모드
-    const bc = new BroadcastChannel('duel_arena_quickmatch');
+    // 로컬 탭 테스트 모드
+    const bc = new BroadcastChannel(`duel_arena_quickmatch_${targetCount}p`);
     this._qmLocalChannel = bc;
     const peers = new Map();
     peers.set(myId, { playerId: myId, name, joinedAt: myJoinedAt });
@@ -481,14 +495,12 @@ class NetworkManager {
       if (msg.kind === 'qm_hello') {
         peers.set(msg.state.playerId, msg.state);
         bc.postMessage({ kind: 'qm_ack', state: { playerId: myId, name, joinedAt: myJoinedAt } });
-        checkPair(Array.from(peers.values()), (m) => bc.postMessage({ kind: 'qm_matched', payload: m }));
+        checkGroup(Array.from(peers.values()), (m) => bc.postMessage({ kind: 'qm_matched', payload: m }));
       } else if (msg.kind === 'qm_ack') {
         peers.set(msg.state.playerId, msg.state);
-        checkPair(Array.from(peers.values()), (m) => bc.postMessage({ kind: 'qm_matched', payload: m }));
-      } else if (msg.kind === 'qm_matched' && msg.payload?.targetId === myId) {
-        matched = true;
-        this.stopQuickMatch();
-        onMatchGuest(msg.payload.roomCode);
+        checkGroup(Array.from(peers.values()), (m) => bc.postMessage({ kind: 'qm_matched', payload: m }));
+      } else if (msg.kind === 'qm_matched') {
+        handleMatchedPayload(msg.payload);
       }
     };
 
