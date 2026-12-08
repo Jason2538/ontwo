@@ -2430,3 +2430,292 @@ button:disabled {
   }
 }
 
+/* ==========================================================================
+   New Fun Minigames (Penalty Kick, Whack-a-Mole, Bomb Pass, Math Sprint)
+   ========================================================================== */
+
+.game-stage-text.is-ready {
+  color: var(--accent-emerald);
+  font-weight: 600;
+}
+
+/* Penalty Kick */
+.pk-history-row {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+/* Whack-a-Mole */
+.mole-layout {
+  width: 100%;
+  max-width: 480px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.mole-score-strip {
+  width: 100%;
+  text-align: center;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 1rem;
+  color: var(--text-primary);
+}
+
+.mole-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.mole-hole {
+  aspect-ratio: 1 / 1;
+  min-height: 92px;
+  border-radius: 18px;
+  border: 2px solid var(--border-subtle);
+  background: radial-gradient(circle at 50% 62%, #070b14 35%, #162138 100%);
+  color: var(--text-muted);
+  font-size: clamp(1.3rem, 5vw, 2.5rem);
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: manipulation;
+  user-select: none;
+  transition: transform 90ms var(--ease-snappy), border-color 110ms var(--ease-snappy), background 110ms var(--ease-snappy);
+}
+
+.mole-hole:active {
+  transform: scale(0.94);
+}
+
+.mole-hole.is-up {
+  border-color: var(--accent-cyan);
+  background: radial-gradient(circle at 50% 50%, rgba(34, 211, 238, 0.22), #152136 80%);
+  transform: translateY(-2px);
+}
+
+.mole-hole.is-gold {
+  border-color: var(--accent-amber);
+  background: radial-gradient(circle at 50% 50%, rgba(251, 191, 36, 0.28), #241d10 82%);
+  box-shadow: 0 0 22px rgba(251, 191, 36, 0.35);
+}
+
+.mole-hole.is-bomb {
+  border-color: var(--accent-coral);
+  background: radial-gradient(circle at 50% 50%, rgba(251, 113, 133, 0.25), #261018 82%);
+}
+
+.mole-hole.is-flash-host {
+  border-color: var(--accent-cyan);
+  color: var(--accent-cyan);
+  font-family: var(--font-mono);
+}
+
+.mole-hole.is-flash-guest {
+  border-color: var(--accent-coral);
+  color: var(--accent-coral);
+  font-family: var(--font-mono);
+}
+
+/* Hot Potato Bomb Pass */
+.bp-layout {
+  width: 100%;
+  max-width: 480px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.bp-bomb-card {
+  width: 100%;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  border: 2px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+.bp-bomb-card.is-mine {
+  border-color: var(--accent-coral);
+  background: rgba(251, 113, 133, 0.12);
+}
+
+.bp-bomb-card.is-heat-2 {
+  border-color: var(--accent-amber);
+}
+
+.bp-bomb-card.is-heat-3 {
+  border-color: #f43f5e;
+  box-shadow: 0 0 28px rgba(244, 63, 94, 0.4);
+  animation: bp-shake 260ms infinite;
+}
+
+@keyframes bp-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-3px);
+  }
+  75% {
+    transform: translateX(3px);
+  }
+}
+
+.bp-bomb-icon {
+  font-size: 2.2rem;
+  line-height: 1;
+}
+
+.bp-bomb-text {
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.bp-pad-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.bp-pad-btn {
+  aspect-ratio: 1 / 1;
+  min-height: 84px;
+  border-radius: 16px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface-elevated);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 1.45rem;
+  font-weight: 800;
+  touch-action: manipulation;
+  transition: transform 90ms var(--ease-snappy), border-color 120ms ease, background 120ms ease;
+}
+
+.bp-pad-btn.is-target {
+  border: 2px solid var(--accent-amber);
+  background: radial-gradient(circle at 50% 50%, rgba(251, 191, 36, 0.32), rgba(251, 113, 133, 0.2));
+  color: #fff;
+  box-shadow: 0 0 22px rgba(251, 191, 36, 0.42);
+  transform: scale(1.03);
+}
+
+.bp-pad-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+/* Math Sprint */
+.math-layout {
+  width: 100%;
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.math-question-card {
+  width: 100%;
+  padding: 26px 20px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.math-q-meta {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--accent-cyan);
+}
+
+.math-q-expr {
+  font-family: var(--font-mono);
+  font-size: clamp(2rem, 6vw, 3rem);
+  font-weight: 800;
+  color: var(--text-primary);
+  letter-spacing: 0.04em;
+}
+
+.math-feedback {
+  min-height: 22px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--accent-emerald);
+}
+
+.math-feedback.is-err {
+  color: var(--accent-coral);
+}
+
+.math-options-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.math-option-btn {
+  min-height: 76px;
+  padding: 14px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 1.45rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  touch-action: manipulation;
+  transition: transform 110ms var(--ease-snappy), border-color 110ms ease, background 110ms ease;
+}
+
+.math-option-btn:hover:not(:disabled) {
+  border-color: var(--accent-cyan);
+  background: var(--accent-cyan-soft);
+}
+
+.math-option-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.math-key-num {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 2px 7px;
+}
+
+

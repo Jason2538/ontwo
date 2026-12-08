@@ -118,11 +118,11 @@ export function renderGameCatalog(games, onCardClick) {
     icon.setAttribute('aria-hidden', 'true');
     icon.textContent = game.icon;
 
-    const stage = document.createElement('span');
-    stage.className = 'game-stage-text';
-    stage.textContent = game.playable ? '플레이 가능' : `${game.stage}단계 예정`;
+    const statusText = document.createElement('span');
+    statusText.className = 'game-stage-text is-ready';
+    statusText.textContent = '바로 플레이';
 
-    top.append(icon, stage);
+    top.append(icon, statusText);
 
     const title = document.createElement('h3');
     title.className = 'game-title';

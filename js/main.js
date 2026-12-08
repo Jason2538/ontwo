@@ -1,5 +1,5 @@
 /**
- * DUEL ARENA 메인 진입점 (1단계: 닉네임, 방 생성/입장, 링크 공유, 준비 완료 동기화)
+ * DUEL ARENA 메인 진입점 (21종 미니게임, 방 생성/입장, 빠른 매칭, 종합 대결, 이모티콘·채팅)
  */
 import { matchController } from './core/match.js';
 import { network } from './core/network.js';
@@ -233,9 +233,7 @@ function renderCatalogForFilter(filter) {
     sound.playClick();
     const meta = document.createElement('div');
     meta.className = 'modal-meta-line';
-    meta.textContent = `${game.categoryLabel} · 예상 ${game.duration} · ${
-      game.playable ? '플레이 가능' : `${game.stage}단계에서 추가 예정`
-    }`;
+    meta.textContent = `${game.categoryLabel} · 예상 ${game.duration} · 레벨 제한 없음`;
 
     const controls = document.createElement('p');
     controls.style.margin = '0';
@@ -247,7 +245,17 @@ function renderCatalogForFilter(filter) {
     openModal({
       title: `${game.icon} ${game.name}`,
       bodyElements: [meta, game.description, controls],
-      actions: [{ label: '닫기', variant: 'primary', onClick: closeModal }],
+      actions: [
+        { label: '닫기', variant: 'secondary', onClick: closeModal },
+        {
+          label: '이 게임으로 방 만들기',
+          variant: 'primary',
+          onClick: async () => {
+            closeModal();
+            await createRoomWithGame(game.id);
+          },
+        },
+      ],
     });
   });
 }
@@ -329,36 +337,8 @@ function bindEvents() {
   });
 
   // 방 만들기
-  dom.btnCreateRoom.addEventListener('click', async () => {
-    if (isBusy) return;
-    const nickname = getValidatedNickname();
-    if (!nickname) return;
-
-    setBusy(true, '방 만드는 중...');
-    try {
-      clearRoomLog();
-      const roomState = await roomManager.createRoom(nickname);
-      sound.playJoin();
-      setRoomCodeInUrl(roomState.code);
-      showView('room');
-      updatePingIndicator(true, null);
-      renderRoom(roomState);
-      showToast(`방 ${roomState.code}이(가) 생성되었습니다!`, 'success');
-    } catch (err) {
-      sound.playError();
-      const msg = err.message || '방 생성에 실패했습니다.';
-      showToast(msg, 'error', 4200);
-      openModal({
-        title: '방을 만들 수 없습니다',
-        bodyElements: [msg],
-        actions: [
-          { label: '연결 상태 진단', variant: 'secondary', onClick: () => runConnectionDiagnostics() },
-          { label: '확인', variant: 'primary', onClick: closeModal },
-        ],
-      });
-    } finally {
-      setBusy(false);
-    }
+  dom.btnCreateRoom.addEventListener('click', () => {
+    createRoomWithGame('omok');
   });
 
   // 방 코드로 입장
@@ -968,6 +948,42 @@ function appendChatLine(role, name, text) {
 // ============================================================================
 // 유틸리티
 // ============================================================================
+
+async function createRoomWithGame(gameId = 'omok') {
+  if (isBusy) return;
+  const nickname = getValidatedNickname();
+  if (!nickname) return;
+
+  setBusy(true, '방 만드는 중...');
+  try {
+    clearRoomLog();
+    const roomState = await roomManager.createRoom(nickname, { gameId });
+    sound.playJoin();
+    setRoomCodeInUrl(roomState.code);
+    showView('room');
+    updatePingIndicator(true, null);
+    renderRoom(roomState);
+    const chosen = getGameById(gameId);
+    showToast(
+      `방 ${roomState.code} 생성 완료!${chosen ? ` (${chosen.icon} ${chosen.name})` : ''}`,
+      'success'
+    );
+  } catch (err) {
+    sound.playError();
+    const msg = err.message || '방 생성에 실패했습니다.';
+    showToast(msg, 'error', 4200);
+    openModal({
+      title: '방을 만들 수 없습니다',
+      bodyElements: [msg],
+      actions: [
+        { label: '연결 상태 진단', variant: 'secondary', onClick: () => runConnectionDiagnostics() },
+        { label: '확인', variant: 'primary', onClick: closeModal },
+      ],
+    });
+  } finally {
+    setBusy(false);
+  }
+}
 
 function setBusy(busy, label = '') {
   isBusy = busy;

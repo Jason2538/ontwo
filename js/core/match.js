@@ -13,7 +13,7 @@ const MODE_META = {
   allrounder: { label: '종합 대결', targetWins: null },
 };
 
-const SUDDEN_DEATH_POOL = ['reaction', 'rps'];
+const SUDDEN_DEATH_POOL = ['reaction', 'rps', 'mathsprint'];
 
 function formatScore(n) {
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
