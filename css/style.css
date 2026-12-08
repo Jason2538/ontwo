@@ -2480,6 +2480,202 @@ button:disabled {
   }
 }
 
+/* ==========================================================================
+   Extended 2P & Party Games UI (121-Game Expansion)
+   ========================================================================== */
+
+.uttt-macro {
+  width: 100%;
+  max-width: 440px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+}
+
+.uttt-sub {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--bg-surface-solid);
+  border: 1.5px solid var(--border-subtle);
+  aspect-ratio: 1 / 1;
+  position: relative;
+}
+
+.uttt-sub.is-active {
+  border-color: var(--accent-cyan);
+  box-shadow: 0 0 0 2px var(--accent-cyan-soft);
+}
+
+.uttt-sub.is-won-p1 { background: var(--accent-cyan-soft); border-color: var(--accent-cyan); display: flex; align-items: center; justify-content: center; }
+.uttt-sub.is-won-p2 { background: var(--accent-coral-soft); border-color: var(--accent-coral); display: flex; align-items: center; justify-content: center; }
+.uttt-sub.is-won-draw { opacity: 0.65; }
+.uttt-sub-win { font-size: 2.2rem; font-weight: 800; color: var(--text-primary); }
+
+.uttt-cell {
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  background: var(--bg-input);
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.uttt-cell.is-p1 { color: var(--accent-cyan); }
+.uttt-cell.is-p2 { color: var(--accent-coral); }
+
+.qmini-modes { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.qmini-modes .is-selected { border-color: var(--accent-cyan); background: var(--accent-cyan-soft); color: var(--accent-cyan); }
+
+.qmini-grid {
+  width: 100%;
+  max-width: 340px;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+}
+
+.qmini-cell {
+  aspect-ratio: 1 / 1;
+  border-radius: 10px;
+  border: 2px solid var(--border-subtle);
+  background: var(--bg-surface-solid);
+  font-size: 1.35rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+}
+.qmini-cell.is-step { border-color: var(--accent-cyan); background: var(--accent-cyan-soft); }
+.qmini-cell.has-hb { border-bottom: 5px solid var(--accent-amber); }
+.qmini-cell.has-vr { border-right: 5px solid var(--accent-amber); }
+
+.yacht-dice-row { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+.yacht-die {
+  width: 58px;
+  height: 58px;
+  border-radius: 14px;
+  border: 2px solid var(--border-strong);
+  background: var(--bg-surface-solid);
+  color: var(--text-primary);
+  font-size: 2rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--shadow-sm);
+}
+.yacht-die.is-held { border-color: var(--accent-cyan); background: var(--accent-cyan-soft); transform: translateY(-4px); }
+
+.yacht-table { width: 100%; display: flex; flex-direction: column; gap: 8px; }
+.yacht-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+}
+.yacht-cat-name { font-weight: 700; font-size: 0.92rem; color: var(--text-primary); flex: 1; }
+.yacht-opp-val { font-family: var(--font-mono); font-size: 0.82rem; color: var(--text-secondary); }
+
+.slide-grid {
+  width: 100%;
+  max-width: 300px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+}
+.slide-tile {
+  aspect-ratio: 1 / 1;
+  border-radius: 14px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--bg-surface-solid);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 1.7rem;
+  font-weight: 800;
+}
+.slide-tile.is-ok { border-color: var(--accent-emerald); background: var(--accent-emerald-soft); color: var(--accent-emerald); }
+.slide-tile.is-blank { opacity: 0.15; border-style: dashed; }
+
+.cr-grid {
+  width: 100%;
+  max-width: 360px;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+}
+.cr-cell {
+  aspect-ratio: 1 / 1;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-subtle);
+  background: var(--bg-surface-solid);
+  font-size: 0.9rem;
+  font-weight: 800;
+  letter-spacing: -1px;
+}
+.cr-cell.is-p1 { border-color: var(--accent-cyan); background: var(--accent-cyan-soft); color: var(--accent-cyan); }
+.cr-cell.is-p2 { border-color: var(--accent-coral); background: var(--accent-coral-soft); color: var(--accent-coral); }
+
+.sym-dual-wrap { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.sym-card-box {
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sym-card-title { font-size: 0.82rem; font-weight: 700; color: var(--text-secondary); text-align: center; }
+.sym-card-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.sym-btn {
+  aspect-ratio: 1 / 1;
+  border-radius: 12px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--bg-surface-solid);
+  font-size: 1.7rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sym-btn:hover:not(:disabled) { border-color: var(--accent-cyan); transform: scale(1.05); }
+
+.maze-dpad {
+  display: grid;
+  grid-template-columns: repeat(4, 56px);
+  gap: 8px;
+  justify-content: center;
+}
+.maze-dir-btn { height: 48px; font-size: 1.15rem; font-weight: 800; }
+
+@media (max-width: 600px) {
+  .sym-dual-wrap { grid-template-columns: 1fr; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     transition-duration: 0.01ms !important;

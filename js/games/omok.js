@@ -1,5 +1,5 @@
 /**
- * 게임 플러그인 1: 오목 (15x15 턴제 · 뚫린 3-3 금수 / 막힌 3-3 허용 · 카야 원목 텍스처 · 제한시간 30초)
+ * 게임 플러그인 1: 오목 (15x15 턴제 · 흑만 뚫린 3-3 금수 / 막힌 3-3·백 3-3 허용 · 카야 원목 텍스처 · 제한시간 30초)
  */
 import { showToast } from '../core/ui.js';
 import { registerGame } from './registry.js';
@@ -30,8 +30,8 @@ class OmokGame {
     this.duration = '1~3분';
     this.networkType = 'turn';
     this.description =
-      '15x15 오목판에서 가로·세로·대각선 5목을 먼저 완성하면 승리합니다. 양쪽이 모두 뚫린 3-3(쌍삼)은 금수이며, 한쪽이라도 막힌 3-3은 허용됩니다.';
-    this.controls = '원하는 교차점 터치 또는 클릭 (뚫린 3-3 금수 · 30초 제한)';
+      '15x15 오목판에서 가로·세로·대각선 5목을 먼저 완성하면 승리합니다. 흑돌만 양쪽이 뚫린 3-3(쌍삼)이 금수이며, 막힌 3-3과 백돌의 3-3은 모두 허용됩니다.';
+    this.controls = '원하는 교차점 터치 또는 클릭 (흑만 뚫린 3-3 금수 · 백 3-3 허용 · 30초 제한)';
 
     this.ctx = null;
     this.board = [];
@@ -154,7 +154,7 @@ class OmokGame {
     legend.textContent = `흑(선공): ${blackName} · 백(후공): ${whiteName}`;
 
     const ruleSpan = document.createElement('span');
-    ruleSpan.textContent = `뚫린 3-3 금수(✕) · 막힌 3-3 허용 · ${ruleText}`;
+    ruleSpan.textContent = `흑만 뚫린 3-3 금수(✕) · 막힌 3-3 및 백 3-3 허용 · ${ruleText}`;
 
     helper.append(legend, ruleSpan);
     container.append(this.bannerEl, wrap, helper);
@@ -228,7 +228,7 @@ class OmokGame {
 
     if (this._isForbiddenOpenDoubleThree(cell.row, cell.col, myStone)) {
       this.ctx.sound.playError();
-      showToast('뚫린 3-3(쌍삼) 금수 자리입니다! 막힌 3-3만 둘 수 있습니다.', 'error', 2600);
+      showToast('흑돌은 뚫린 3-3(쌍삼) 금수 자리입니다! (막힌 3-3 및 백돌 3-3은 허용)', 'error', 2600);
       return;
     }
 
@@ -342,9 +342,11 @@ class OmokGame {
 
   /**
    * (row, col)에 stone을 두면 뚫린 3이 2개 이상 동시에 만들어지는지(쌍삼 금수) 판정
+   * - 흑돌(stone === 1)에게만 적용 (백돌은 뚫린 3-3, 막힌 3-3 모두 허용)
    * - 5목이 완성되는 수는 금수보다 승리가 우선하므로 허용
    */
   _isForbiddenOpenDoubleThree(row, col, stone) {
+    if (stone !== 1) return false;
     if (!this._inBounds(row, col) || this.board[row][col] !== 0) return false;
 
     this.board[row][col] = stone;
@@ -369,6 +371,7 @@ class OmokGame {
     this.forbiddenSet.clear();
     if (this.finished || this.currentTurn !== this.ctx?.myRole) return;
     const myStone = this.ctx.myRole === this.blackRole ? 1 : 2;
+    if (myStone !== 1) return;
     for (let r = 0; r < BOARD_SIZE; r += 1) {
       for (let c = 0; c < BOARD_SIZE; c += 1) {
         if (this.board[r][c] === 0 && this._isForbiddenOpenDoubleThree(r, c, myStone)) {
@@ -543,13 +546,15 @@ class OmokGame {
   _updateTurnUI() {
     if (!this.statusEl || !this.bannerEl) return;
     const isMine = this.currentTurn === this.ctx.myRole;
-    const stoneLabel = this.currentTurn === this.blackRole ? '흑돌' : '백돌';
+    const isBlackTurn = this.currentTurn === this.blackRole;
+    const stoneLabel = isBlackTurn ? '흑돌' : '백돌';
+    const ruleHint = isBlackTurn ? '흑 뚫린 3-3 금수' : '백 3-3 허용';
     const turnOwner =
       this.currentTurn === 'host' ? this.ctx.hostName : this.ctx.guestName;
 
     this.bannerEl.classList.toggle('is-my-turn', isMine);
     this.statusEl.textContent = isMine
-      ? `내 차례 (${stoneLabel}) — 교차점에 착수하세요 (뚫린 3-3 금수)`
+      ? `내 차례 (${stoneLabel}) — 교차점에 착수하세요 (${ruleHint})`
       : `${turnOwner} 님의 차례 (${stoneLabel}) 대기 중...`;
   }
 
