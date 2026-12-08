@@ -144,7 +144,7 @@
 
               <div class="quick-match-row">
                 <button type="button" id="btn-quick-match" class="btn-ghost-full">
-                  빠른 매칭 (6단계에서 오픈 예정)
+                  ⚡ 빠른 매칭 (랜덤 1대1 대기열)
                 </button>
               </div>
             </div>
@@ -156,7 +156,7 @@
               <div>
                 <h2 id="catalog-heading" class="section-title">아레나 게임 라인업</h2>
                 <p class="section-sub">
-                  플러그인 구조로 등록된 15개 게임입니다. 카드를 누르면 규칙과 조작법을 미리 볼 수 있습니다.
+                  15개 미니게임 모두 바로 플레이할 수 있습니다. 카드를 누르면 규칙과 조작법을 미리 볼 수 있습니다.
                 </p>
               </div>
 
@@ -179,36 +179,36 @@
             <div id="game-grid" class="game-grid"></div>
           </section>
 
-          <!-- 단계별 안내 섹션 -->
+          <!-- 이용 안내 섹션 -->
           <section id="section-guide" class="guide-section" aria-labelledby="guide-heading">
             <div class="section-header">
               <div>
-                <h2 id="guide-heading" class="section-title">1단계 검증 체크포인트</h2>
+                <h2 id="guide-heading" class="section-title">듀얼 아레나 플레이 가이드</h2>
                 <p class="section-sub">
-                  현재 1단계에서는 방 생성, 5자리 코드/링크 공유, 2인 입장 제한, 실시간 준비 완료 동기화가 동작합니다.
+                  15종 1대1 미니게임, 종합 대결(올라운더), 빠른 매칭, 모바일 터치 및 PC 키보드 조작을 모두 지원합니다.
                 </p>
               </div>
             </div>
             <div class="guide-grid">
               <article class="guide-card">
-                <h3 class="guide-card-title">01. 방 만들기 &amp; 링크 공유</h3>
+                <h3 class="guide-card-title">01. 방 코드 공유 &amp; 빠른 매칭</h3>
                 <p class="guide-card-body">
-                  헷갈리는 글자(0, O, 1, I)를 제외한 5자리 코드가 자동 발급됩니다.
-                  링크 복사 버튼으로 <code>?room=코드</code> 주소를 친구에게 바로 보낼 수 있습니다.
+                  방 만들기 시 헷갈리는 글자(0, O, 1, I)를 뺀 5자리 코드와 <code>?room=코드</code> 초대 링크가 발급됩니다.
+                  친구가 없다면 "빠른 매칭"으로 대기 중인 상대와 바로 연결될 수 있습니다.
                 </p>
               </article>
               <article class="guide-card">
-                <h3 class="guide-card-title">02. 최대 2인 입장 &amp; Presence</h3>
+                <h3 class="guide-card-title">02. 15종 미니게임 &amp; 종합 대결</h3>
                 <p class="guide-card-body">
-                  세 번째 사람이 들어오려 하면 자동으로 "가득 찬 방"으로 안내합니다.
-                  상대가 들어오거나 나가면 실시간 Presence로 즉시 화면이 갱신됩니다.
+                  단판, 3판 2선승, 5판 3선승은 물론 3~7개 게임을 골라 연속으로 치르는 "종합 대결" 모드를 지원합니다.
+                  종합 점수가 동점이면 반응속도 또는 가위바위보 서든데스로 우승자를 가립니다.
                 </p>
               </article>
               <article class="guide-card">
-                <h3 class="guide-card-title">03. 실시간 준비 완료 동기화</h3>
+                <h3 class="guide-card-title">03. 모바일 · 태블릿 · PC 완벽 호환</h3>
                 <p class="guide-card-body">
-                  호스트와 게스트가 각각 준비 완료를 누르면 시퀀스 번호(seq) 기반 이벤트로
-                  중복 없이 동기화되며, 양쪽 준비가 끝나면 시작 버튼이 활성화됩니다.
+                  실시간 게임은 호스트 기준 20Hz 물리 동기화와 보간 렌더링으로 부드럽게 동작하며,
+                  모바일 화면에서는 가상 조이스틱·방향 패드·터치 버튼이 자동으로 표시됩니다.
                 </p>
               </article>
             </div>
@@ -236,6 +236,7 @@
               <div class="versus-board">
                 <!-- 호스트 슬롯 -->
                 <article id="slot-host" class="player-card is-host">
+                  <div id="host-emote-slot" class="emote-float-slot" aria-live="polite"></div>
                   <div class="player-role-line">
                     <span class="role-label">호스트 · P1</span>
                     <span id="host-presence-text" class="presence-text">접속 중</span>
@@ -249,6 +250,7 @@
 
                 <!-- 게스트 슬롯 -->
                 <article id="slot-guest" class="player-card is-guest is-empty">
+                  <div id="guest-emote-slot" class="emote-float-slot" aria-live="polite"></div>
                   <div class="player-role-line">
                     <span class="role-label">게스트 · P2</span>
                     <span id="guest-presence-text" class="presence-text">대기 중</span>
@@ -277,6 +279,19 @@
                   </button>
                 </div>
               </div>
+
+              <!-- 대기실 감정표현 이모티콘 6종 -->
+              <div class="emote-panel" aria-label="이모티콘 보내기">
+                <span class="emote-panel-label">감정표현</span>
+                <div id="emote-bar" class="emote-bar">
+                  <button type="button" class="emote-btn" data-emote="🔥" aria-label="불타오름">🔥</button>
+                  <button type="button" class="emote-btn" data-emote="😂" aria-label="웃음">😂</button>
+                  <button type="button" class="emote-btn" data-emote="👏" aria-label="박수">👏</button>
+                  <button type="button" class="emote-btn" data-emote="😱" aria-label="놀람">😱</button>
+                  <button type="button" class="emote-btn" data-emote="😎" aria-label="자신감">😎</button>
+                  <button type="button" class="emote-btn" data-emote="🤝" aria-label="악수">🤝</button>
+                </div>
+              </div>
             </div>
 
             <!-- 우측: 방 설정 (호스트가 선택하면 게스트 화면에도 실시간 반영) -->
@@ -293,13 +308,27 @@
                     <option value="single">단판 승부 (1판)</option>
                     <option value="bo3">시리즈 · 3판 2선승</option>
                     <option value="bo5">시리즈 · 5판 3선승</option>
-                    <option value="allrounder">종합 대결 (올라운더 · 6단계)</option>
+                    <option value="allrounder">종합 대결 (3~7게임 합산)</option>
                   </select>
                 </div>
 
-                <div class="form-group">
+                <div id="single-game-group" class="form-group">
                   <label for="select-game" class="form-label">선택 게임</label>
                   <select id="select-game" class="select-input"></select>
+                </div>
+
+                <!-- 종합 대결 3~7개 게임 선택 패널 -->
+                <div id="allrounder-panel" class="allrounder-panel" hidden>
+                  <div class="ar-header-row">
+                    <span class="form-label">종합 대결 게임 선택 (3~7개)</span>
+                    <span id="allrounder-count" class="side-panel-meta">4 / 7 선택</span>
+                  </div>
+                  <div class="ar-quick-row">
+                    <button type="button" class="btn-secondary btn-sm" data-ar-random="3">랜덤 3개</button>
+                    <button type="button" class="btn-secondary btn-sm" data-ar-random="5">랜덤 5개</button>
+                    <button type="button" class="btn-secondary btn-sm" data-ar-random="7">랜덤 7개</button>
+                  </div>
+                  <div id="allrounder-game-list" class="allrounder-grid"></div>
                 </div>
 
                 <div id="omok-rule-group" class="form-group">
@@ -315,10 +344,22 @@
 
               <div class="side-panel">
                 <div class="side-panel-header">
-                  <h3 class="side-panel-title">실시간 연결 로그</h3>
+                  <h3 class="side-panel-title">채팅 &amp; 실시간 로그</h3>
                   <span id="transport-mode-label" class="side-panel-meta">연결 확인 중</span>
                 </div>
                 <ul id="room-event-list" class="event-list" aria-live="polite"></ul>
+                <form id="form-room-chat" class="room-chat-form" novalidate>
+                  <label for="input-room-chat" class="sr-only">짧은 채팅 메시지</label>
+                  <input
+                    id="input-room-chat"
+                    type="text"
+                    class="text-input chat-input"
+                    maxlength="60"
+                    placeholder="짧은 채팅 입력 (최대 60자)"
+                    autocomplete="off"
+                  />
+                  <button type="submit" id="btn-send-chat" class="btn-secondary btn-sm">전송</button>
+                </form>
               </div>
             </aside>
           </div>

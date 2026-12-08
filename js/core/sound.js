@@ -1,5 +1,5 @@
 /**
- * Web Audio API 기반 효과음 모듈 (외부 오디오 파일 없음)
+ * Web Audio API 기반 효과음 + 선택적 네온 아케이드 BGM 모듈 (외부 파일 없음)
  */
 const STORAGE_KEY = 'duel_arena_muted';
 
@@ -7,6 +7,9 @@ class SoundManager {
   constructor() {
     this.ctx = null;
     this.muted = localStorage.getItem(STORAGE_KEY) === 'true';
+    this.bgmTimer = null;
+    this.bgmStep = 0;
+    this.bgmEnabled = false;
   }
 
   ensureContext() {
@@ -29,10 +32,33 @@ class SoundManager {
   toggleMute() {
     this.muted = !this.muted;
     localStorage.setItem(STORAGE_KEY, String(this.muted));
-    if (!this.muted) {
+    if (this.muted) {
+      this.stopBgm();
+    } else {
       this.playClick();
     }
     return this.muted;
+  }
+
+  startBgm() {
+    if (this.muted || this.bgmTimer) return;
+    this.bgmEnabled = true;
+    // 부드러운 신스웨이브 아르페지오 루프 (낮은 볼륨으로 게임 집중 유지)
+    const notes = [220, 261.63, 329.63, 392.0, 329.63, 261.63, 196.0, 246.94];
+    this.bgmTimer = setInterval(() => {
+      if (this.muted || document.visibilityState === 'hidden') return;
+      const freq = notes[this.bgmStep % notes.length];
+      this.bgmStep += 1;
+      this.playTone(freq, 0.22, 'sine', 0.028);
+    }, 340);
+  }
+
+  stopBgm() {
+    this.bgmEnabled = false;
+    if (this.bgmTimer) {
+      clearInterval(this.bgmTimer);
+      this.bgmTimer = null;
+    }
   }
 
   playTone(freq, duration = 0.08, type = 'sine', gainPeak = 0.12, delay = 0) {
@@ -85,15 +111,32 @@ class SoundManager {
   }
 
   playStone() {
-    // 오목 돌 착수음 (짧고 묵직한 탭)
     this.playTone(310, 0.045, 'triangle', 0.13, 0);
     this.playTone(180, 0.06, 'sine', 0.11, 0.015);
   }
 
   playDrop() {
-    // 커넥트4 디스크 착지음
     this.playTone(420, 0.05, 'sine', 0.1, 0);
     this.playTone(260, 0.08, 'triangle', 0.12, 0.04);
+  }
+
+  playHit() {
+    this.playTone(660, 0.05, 'square', 0.07, 0);
+    this.playTone(880, 0.07, 'triangle', 0.09, 0.03);
+  }
+
+  playBounce() {
+    this.playTone(460, 0.04, 'triangle', 0.08);
+  }
+
+  playExplode() {
+    this.playTone(160, 0.16, 'sawtooth', 0.12, 0);
+    this.playTone(95, 0.22, 'sawtooth', 0.11, 0.06);
+  }
+
+  playScore() {
+    this.playTone(587.33, 0.08, 'triangle', 0.11, 0);
+    this.playTone(880, 0.14, 'triangle', 0.12, 0.08);
   }
 
   playTick() {

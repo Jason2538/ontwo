@@ -50,6 +50,7 @@ class RoomManager {
       gameId: 'omok',
       mode: 'single',
       omokTimeoutRule: 'random',
+      allrounderGames: ['omok', 'pong', 'reaction', 'rps'],
       host: null, // { playerId, name, ready, online }
       guest: null, // { playerId, name, ready, online }
       opponentDisconnectSeconds: null,
@@ -190,6 +191,10 @@ class RoomManager {
       myReady: false,
       gameId: probeResult.gameId || dbRecord?.game_id || 'omok',
       mode: probeResult.mode || dbRecord?.mode || 'single',
+      omokTimeoutRule: probeResult.omokTimeoutRule || 'random',
+      allrounderGames: Array.isArray(probeResult.allrounderGames)
+        ? [...probeResult.allrounderGames]
+        : ['omok', 'pong', 'reaction', 'rps'],
       host:
         role === 'host'
           ? {
@@ -305,6 +310,8 @@ class RoomManager {
             hostOnline: true,
             gameId: payload.gameId,
             mode: payload.mode,
+            omokTimeoutRule: payload.omokTimeoutRule,
+            allrounderGames: payload.allrounderGames,
           });
         },
       };
@@ -399,17 +406,19 @@ class RoomManager {
     this._emit();
   }
 
-  async updateSettings({ gameId, mode, omokTimeoutRule }) {
+  async updateSettings({ gameId, mode, omokTimeoutRule, allrounderGames }) {
     if (!this.state.code || this.state.myRole !== 'host') return;
 
     if (gameId) this.state.gameId = gameId;
     if (mode) this.state.mode = mode;
     if (omokTimeoutRule) this.state.omokTimeoutRule = omokTimeoutRule;
+    if (Array.isArray(allrounderGames)) this.state.allrounderGames = [...allrounderGames];
 
     network.send('room:settings', {
       gameId: this.state.gameId,
       mode: this.state.mode,
       omokTimeoutRule: this.state.omokTimeoutRule,
+      allrounderGames: this.state.allrounderGames,
     });
 
     await network.updateRoomRecord(this.state.code, {
@@ -418,6 +427,19 @@ class RoomManager {
     });
 
     this._emit({ type: 'log', message: '방 설정을 변경하여 상대에게 반영했습니다.' });
+  }
+
+  sendEmote(emoji) {
+    if (!this.state.code) return;
+    network.send('room:emote', { emoji, name: this.state.myName }, { ordered: false });
+    this._emit({ type: 'emote', role: this.state.myRole, emoji, name: this.state.myName });
+  }
+
+  sendChat(text) {
+    const clean = String(text || '').trim().slice(0, 60);
+    if (!this.state.code || !clean) return;
+    network.send('room:chat', { text: clean, name: this.state.myName }, { ordered: false });
+    this._emit({ type: 'chat', role: this.state.myRole, text: clean, name: this.state.myName });
   }
 
   canStartMatch() {
@@ -471,6 +493,7 @@ class RoomManager {
           gameId: this.state.gameId,
           mode: this.state.mode,
           omokTimeoutRule: this.state.omokTimeoutRule,
+          allrounderGames: this.state.allrounderGames,
         },
         { ordered: false }
       );
@@ -534,6 +557,8 @@ class RoomManager {
             hostReady: this.state.myReady,
             gameId: this.state.gameId,
             mode: this.state.mode,
+            omokTimeoutRule: this.state.omokTimeoutRule,
+            allrounderGames: this.state.allrounderGames,
           },
           { ordered: false }
         );
@@ -595,6 +620,8 @@ class RoomManager {
             hostReady: this.state.myReady,
             gameId: this.state.gameId,
             mode: this.state.mode,
+            omokTimeoutRule: this.state.omokTimeoutRule,
+            allrounderGames: this.state.allrounderGames,
           },
           { ordered: false }
         );
@@ -627,6 +654,9 @@ class RoomManager {
         if (payload?.gameId) this.state.gameId = payload.gameId;
         if (payload?.mode) this.state.mode = payload.mode;
         if (payload?.omokTimeoutRule) this.state.omokTimeoutRule = payload.omokTimeoutRule;
+        if (Array.isArray(payload?.allrounderGames)) {
+          this.state.allrounderGames = [...payload.allrounderGames];
+        }
         this._emit({
           type: 'log',
           message: '호스트가 게임/모드 설정을 변경했습니다.',
@@ -639,6 +669,9 @@ class RoomManager {
         if (payload?.gameId) this.state.gameId = payload.gameId;
         if (payload?.mode) this.state.mode = payload.mode;
         if (payload?.omokTimeoutRule) this.state.omokTimeoutRule = payload.omokTimeoutRule;
+        if (Array.isArray(payload?.allrounderGames)) {
+          this.state.allrounderGames = [...payload.allrounderGames];
+        }
         if (payload?.hostName) {
           this.state.host = {
             playerId: payload.hostId || this.state.host?.playerId || 'host',
@@ -664,9 +697,34 @@ class RoomManager {
               gameId: this.state.gameId,
               mode: this.state.mode,
               omokTimeoutRule: this.state.omokTimeoutRule,
+              allrounderGames: this.state.allrounderGames,
             },
             { ordered: false }
           );
+        }
+        break;
+      }
+
+      case 'room:emote': {
+        if (payload?.emoji) {
+          this._emit({
+            type: 'emote',
+            role,
+            emoji: payload.emoji,
+            name: payload.name || '상대방',
+          });
+        }
+        break;
+      }
+
+      case 'room:chat': {
+        if (payload?.text) {
+          this._emit({
+            type: 'chat',
+            role,
+            text: String(payload.text).slice(0, 60),
+            name: payload.name || '상대방',
+          });
         }
         break;
       }

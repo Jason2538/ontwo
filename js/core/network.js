@@ -395,6 +395,119 @@ class NetworkManager {
   }
 
   // --------------------------------------------------------------------------
+  // 빠른 매칭 대기열 (Supabase Realtime Presence / 로컬 BroadcastChannel)
+  // --------------------------------------------------------------------------
+
+  startQuickMatch({ name, onMatchHost, onMatchGuest, onQueueUpdate, onError }) {
+    this.stopQuickMatch();
+
+    const myId = this.playerId;
+    const myJoinedAt = Date.now();
+    let matched = false;
+
+    const checkPair = (entries, broadcastMatch) => {
+      if (matched || entries.length < 2) {
+        if (onQueueUpdate) onQueueUpdate(entries.length);
+        return;
+      }
+      const sorted = [...entries].sort((a, b) => {
+        if (a.joinedAt !== b.joinedAt) return a.joinedAt - b.joinedAt;
+        return String(a.playerId).localeCompare(String(b.playerId));
+      });
+
+      const first = sorted[0];
+      const second = sorted[1];
+
+      // 먼저 들어온 사람이 호스트가 되어 방을 생성하고 상대에게 방 코드를 전달
+      if (first.playerId === myId && second.playerId !== myId) {
+        matched = true;
+        onMatchHost(second, (roomCode) => {
+          broadcastMatch({
+            hostId: myId,
+            targetId: second.playerId,
+            roomCode,
+          });
+          this.stopQuickMatch();
+        });
+      }
+    };
+
+    if (this.mode === 'supabase' && this.supabase) {
+      const ch = this.supabase.channel('arena:quickmatch', {
+        config: {
+          broadcast: { self: false, ack: false },
+          presence: { key: myId },
+        },
+      });
+
+      this._qmChannel = ch;
+
+      ch.on('broadcast', { event: 'qm_matched' }, ({ payload }) => {
+        if (matched || !payload) return;
+        if (payload.targetId === myId && payload.roomCode) {
+          matched = true;
+          this.stopQuickMatch();
+          onMatchGuest(payload.roomCode);
+        }
+      });
+
+      ch.on('presence', { event: 'sync' }, () => {
+        const entries = this._extractSupabaseParticipants(ch.presenceState());
+        checkPair(entries, (msg) => {
+          ch.send({ type: 'broadcast', event: 'qm_matched', payload: msg });
+        });
+      });
+
+      ch.subscribe(async (status) => {
+        if (status === 'SUBSCRIBED') {
+          await ch.track({ playerId: myId, name, joinedAt: myJoinedAt });
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          this.stopQuickMatch();
+          if (onError) onError(new Error('빠른 매칭 대기열 연결에 실패했습니다.'));
+        }
+      });
+      return;
+    }
+
+    // 로컬 2탭 테스트 모드
+    const bc = new BroadcastChannel('duel_arena_quickmatch');
+    this._qmLocalChannel = bc;
+    const peers = new Map();
+    peers.set(myId, { playerId: myId, name, joinedAt: myJoinedAt });
+
+    bc.onmessage = (e) => {
+      const msg = e.data;
+      if (!msg || matched) return;
+      if (msg.kind === 'qm_hello') {
+        peers.set(msg.state.playerId, msg.state);
+        bc.postMessage({ kind: 'qm_ack', state: { playerId: myId, name, joinedAt: myJoinedAt } });
+        checkPair(Array.from(peers.values()), (m) => bc.postMessage({ kind: 'qm_matched', payload: m }));
+      } else if (msg.kind === 'qm_ack') {
+        peers.set(msg.state.playerId, msg.state);
+        checkPair(Array.from(peers.values()), (m) => bc.postMessage({ kind: 'qm_matched', payload: m }));
+      } else if (msg.kind === 'qm_matched' && msg.payload?.targetId === myId) {
+        matched = true;
+        this.stopQuickMatch();
+        onMatchGuest(msg.payload.roomCode);
+      }
+    };
+
+    bc.postMessage({ kind: 'qm_hello', state: { playerId: myId, name, joinedAt: myJoinedAt } });
+  }
+
+  stopQuickMatch() {
+    if (this._qmChannel && this.supabase) {
+      this._qmChannel.untrack().catch(() => {});
+      this.supabase.removeChannel(this._qmChannel).catch(() => {});
+      this._qmChannel = null;
+    }
+    if (this._qmLocalChannel) {
+      this._qmLocalChannel.close();
+      this._qmLocalChannel = null;
+    }
+  }
+
+  // --------------------------------------------------------------------------
   // 1클릭 연결 상태 자가 진단 (GitHub Pages 배포 점검용)
   // --------------------------------------------------------------------------
 

@@ -53,12 +53,14 @@ const dom = {
   btnCopyLink: document.getElementById('btn-copy-link'),
 
   slotHost: document.getElementById('slot-host'),
+  hostEmoteSlot: document.getElementById('host-emote-slot'),
   hostPresenceText: document.getElementById('host-presence-text'),
   hostAvatar: document.getElementById('host-avatar'),
   hostName: document.getElementById('host-name'),
   hostReadyState: document.getElementById('host-ready-state'),
 
   slotGuest: document.getElementById('slot-guest'),
+  guestEmoteSlot: document.getElementById('guest-emote-slot'),
   guestPresenceText: document.getElementById('guest-presence-text'),
   guestAvatar: document.getElementById('guest-avatar'),
   guestName: document.getElementById('guest-name'),
@@ -68,18 +70,28 @@ const dom = {
   roomStatusDesc: document.getElementById('room-status-desc'),
   btnToggleReady: document.getElementById('btn-toggle-ready'),
   btnStartMatch: document.getElementById('btn-start-match'),
+  emoteBtns: Array.from(document.querySelectorAll('.emote-btn')),
 
   settingsLockNote: document.getElementById('settings-lock-note'),
   selectMode: document.getElementById('select-mode'),
+  singleGameGroup: document.getElementById('single-game-group'),
   selectGame: document.getElementById('select-game'),
+  allrounderPanel: document.getElementById('allrounder-panel'),
+  allrounderCount: document.getElementById('allrounder-count'),
+  allrounderGameList: document.getElementById('allrounder-game-list'),
+  arRandomBtns: Array.from(document.querySelectorAll('[data-ar-random]')),
   omokRuleGroup: document.getElementById('omok-rule-group'),
   selectOmokTimeout: document.getElementById('select-omok-timeout'),
   selectedGamePreview: document.getElementById('selected-game-preview'),
   transportModeLabel: document.getElementById('transport-mode-label'),
+  roomEventList: document.getElementById('room-event-list'),
+  formRoomChat: document.getElementById('form-room-chat'),
+  inputRoomChat: document.getElementById('input-room-chat'),
 };
 
 let activeFilter = 'all';
 let isBusy = false;
+let lastEmoteSentAt = 0;
 
 // ============================================================================
 // 초기화
@@ -245,9 +257,7 @@ function initGameSelect() {
   getGames('all').forEach((game) => {
     const option = document.createElement('option');
     option.value = game.id;
-    option.textContent = `${game.icon} ${game.name} (${game.categoryLabel} · ${
-      game.playable ? '가능' : `${game.stage}단계`
-    })`;
+    option.textContent = `${game.icon} ${game.name} (${game.categoryLabel})`;
     dom.selectGame.appendChild(option);
   });
 }
@@ -385,15 +395,97 @@ function bindEvents() {
     }
   });
 
-  // 빠른 매칭 안내 (6단계 예정)
+  // 빠른 매칭 (실시간 대기열)
   dom.btnQuickMatch.addEventListener('click', () => {
+    if (isBusy) return;
+    const nickname = getValidatedNickname();
+    if (!nickname) return;
+
     sound.playClick();
+    const statusLine = document.createElement('p');
+    statusLine.style.margin = '0';
+    statusLine.textContent = '다른 플레이어가 빠른 매칭을 누를 때까지 기다리는 중... (현재 대기자 1명)';
+
+    const tipLine = document.createElement('p');
+    tipLine.style.margin = '0';
+    tipLine.style.fontSize = '0.84rem';
+    tipLine.style.color = 'var(--text-muted)';
+    tipLine.textContent =
+      '테스트 팁: 폰과 PC 두 기기(또는 브라우저 두 탭)에서 동시에 빠른 매칭을 누르면 바로 연결됩니다!';
+
     openModal({
-      title: '빠른 매칭 (6단계 예정)',
-      bodyElements: [
-        '빠른 매칭 대기열은 6단계(종합 대결·재대결·채팅·이모티콘)에서 추가됩니다.',
-        '지금 1단계에서는 "새 방 만들기"로 5자리 코드를 발급해 친구와 바로 입장해 보세요!',
+      title: '⚡ 빠른 매칭 찾는 중...',
+      bodyElements: [statusLine, tipLine],
+      onClose: () => {
+        network.stopQuickMatch();
+      },
+      actions: [
+        {
+          label: '매칭 취소',
+          variant: 'secondary',
+          onClick: () => {
+            closeModal();
+            showToast('빠른 매칭을 취소했습니다.');
+          },
+        },
       ],
+    });
+
+    network.startQuickMatch({
+      name: nickname,
+      onQueueUpdate: (count) => {
+        statusLine.textContent = `상대방을 찾는 중입니다... (현재 대기자 ${Math.max(1, count)}명)`;
+      },
+      onMatchHost: async (opponent, notifyCode) => {
+        statusLine.textContent = `${opponent?.name || '상대방'}님과 매칭되었습니다! 방을 생성하는 중...`;
+        try {
+          clearRoomLog();
+          const roomState = await roomManager.createRoom(nickname);
+          notifyCode(roomState.code);
+          closeModal({ silent: true });
+          sound.playJoin();
+          setRoomCodeInUrl(roomState.code);
+          showView('room');
+          updatePingIndicator(true, null);
+          renderRoom(roomState);
+          showToast(`빠른 매칭 성사! 방 ${roomState.code}에서 대결을 시작하세요.`, 'success');
+        } catch (err) {
+          network.stopQuickMatch();
+          closeModal({ silent: true });
+          sound.playError();
+          showToast(err.message || '빠른 매칭 방 생성에 실패했습니다.', 'error');
+        }
+      },
+      onMatchGuest: async (roomCode) => {
+        statusLine.textContent = `매칭 성사! 방 ${roomCode}에 자동 입장하는 중...`;
+        try {
+          await new Promise((r) => setTimeout(r, 400));
+          clearRoomLog();
+          let roomState;
+          try {
+            roomState = await roomManager.joinRoom(roomCode, nickname);
+          } catch {
+            await new Promise((r) => setTimeout(r, 600));
+            roomState = await roomManager.joinRoom(roomCode, nickname);
+          }
+          closeModal({ silent: true });
+          sound.playJoin();
+          setRoomCodeInUrl(roomState.code);
+          showView('room');
+          updatePingIndicator(true, null);
+          renderRoom(roomState);
+          showToast(`빠른 매칭 성공! 방 ${roomState.code}에 입장했습니다.`, 'success');
+        } catch (err) {
+          closeModal({ silent: true });
+          sound.playError();
+          showToast(err.message || '매칭된 방 입장에 실패했습니다.', 'error');
+        }
+      },
+      onError: (err) => {
+        closeModal({ silent: true });
+        sound.playError();
+        showToast(err.message || '빠른 매칭 연결 오류', 'error');
+      },
     });
   });
 
@@ -439,6 +531,7 @@ function bindEvents() {
   // 매치 컨트롤러 콜백 연결
   matchController.setCallbacks({
     onReturnToRoom: async () => {
+      sound.stopBgm();
       const state = roomManager.getState();
       if (state.code) {
         await roomManager.resetMyReady();
@@ -449,6 +542,7 @@ function bindEvents() {
       }
     },
     onLeaveRoom: async () => {
+      sound.stopBgm();
       await roomManager.leaveRoom({ notifyRemote: true });
       showToast('방에서 나왔습니다.');
     },
@@ -459,35 +553,74 @@ function bindEvents() {
     const state = roomManager.getState();
     if (!roomManager.canStartMatch()) return;
 
-    const selectedGame = getGameById(state.gameId);
-    if (!selectedGame || !selectedGame.playable) {
-      sound.playError();
-      showToast(
-        `${selectedGame ? selectedGame.name : '선택한 게임'}은(는) ${
-          selectedGame?.stage || '다음'
-        }단계에서 추가됩니다. 지금은 오목 또는 커넥트4를 선택해 주세요!`,
-        'error',
-        4000
-      );
-      return;
-    }
-
     if (state.mode === 'allrounder') {
-      sound.playError();
-      showToast('종합 대결 모드는 6단계에서 추가됩니다. 단판/3판/5판을 선택해 주세요!', 'error', 3600);
-      return;
+      const picked = Array.isArray(state.allrounderGames) ? state.allrounderGames : [];
+      if (picked.length < 3 || picked.length > 7) {
+        sound.playError();
+        showToast('종합 대결은 3~7개의 게임을 선택해야 시작할 수 있습니다.', 'error', 3600);
+        return;
+      }
+    } else {
+      const selectedGame = getGameById(state.gameId);
+      if (!selectedGame || !selectedGame.playable) {
+        sound.playError();
+        showToast('선택한 게임을 실행할 수 없습니다.', 'error');
+        return;
+      }
     }
 
     try {
       showView('game');
+      sound.startBgm();
       matchController.startAsHost(state, {
         omokTimeoutRule: state.omokTimeoutRule,
+        allrounderGames: state.allrounderGames,
       });
     } catch (err) {
+      sound.stopBgm();
       showView('room');
       sound.playError();
       showToast(err.message || '게임을 시작할 수 없습니다.', 'error');
     }
+  });
+
+  // 대기실 감정표현 이모티콘 6종
+  dom.emoteBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const now = Date.now();
+      if (now - lastEmoteSentAt < 400) return;
+      lastEmoteSentAt = now;
+      const emoji = btn.dataset.emote;
+      if (emoji) roomManager.sendEmote(emoji);
+    });
+  });
+
+  // 대기실 짧은 채팅 전송
+  dom.formRoomChat.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = dom.inputRoomChat.value.trim();
+    if (!text) return;
+    roomManager.sendChat(text);
+    dom.inputRoomChat.value = '';
+    sound.playClick();
+  });
+
+  // 종합 대결 랜덤 3 / 5 / 7개 빠른 선택 (호스트)
+  dom.arRandomBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const state = roomManager.getState();
+      if (state.myRole !== 'host') return;
+      const count = Number(btn.dataset.arRandom) || 3;
+      const pool = getGames('all')
+        .filter((g) => g.playable)
+        .map((g) => g.id);
+      for (let i = pool.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
+      sound.playClick();
+      roomManager.updateSettings({ allrounderGames: pool.slice(0, count) });
+    });
   });
 
   // 호스트 방 설정 변경
@@ -522,12 +655,26 @@ function bindEvents() {
     if (event?.type === 'remote_event' && event.envelope) {
       if (event.envelope.type === 'match:start') {
         showView('game');
+        sound.startBgm();
       }
       matchController.handleRemoteEvent(event.envelope, state);
       return;
     }
 
+    if (event?.type === 'emote') {
+      sound.playClick();
+      showFloatingEmote(event.role, event.emoji);
+      return;
+    }
+
+    if (event?.type === 'chat') {
+      if (event.role !== state.myRole) sound.playTick();
+      appendChatLine(event.role, event.name, event.text);
+      return;
+    }
+
     if (event?.type === 'host_closed') {
+      sound.stopBgm();
       matchController.destroy();
       sound.playError();
       roomManager.leaveRoom({ notifyRemote: false }).then(() => {
@@ -543,6 +690,7 @@ function bindEvents() {
     }
 
     if (event?.type === 'left') {
+      sound.stopBgm();
       matchController.destroy();
       setRoomCodeInUrl(null);
       updatePingIndicator(false);
@@ -656,8 +804,12 @@ function renderRoom(state) {
   const bothPresent = Boolean(state.host?.online && state.guest?.online);
   const bothReady = Boolean(bothPresent && state.host?.ready && state.guest?.ready);
 
+  const isAllrounder = state.mode === 'allrounder';
+  const pickedList = Array.isArray(state.allrounderGames) ? state.allrounderGames : [];
   const selectedGameObj = getGameById(state.gameId);
-  const canPlaySelected = Boolean(selectedGameObj?.playable && state.mode !== 'allrounder');
+  const canPlaySelected = isAllrounder
+    ? pickedList.length >= 3 && pickedList.length <= 7
+    : Boolean(selectedGameObj?.playable);
 
   dom.btnStartMatch.hidden = !isHost;
   dom.btnStartMatch.disabled = !bothReady || !canPlaySelected;
@@ -671,10 +823,10 @@ function renderRoom(state) {
     dom.roomStatusDesc.textContent =
       '양쪽 모두 "준비 완료" 버튼을 누르면 호스트가 대결을 시작할 수 있습니다.';
   } else if (!canPlaySelected) {
-    dom.roomStatusTitle.textContent = '플레이 가능한 게임을 선택해 주세요';
+    dom.roomStatusTitle.textContent = '종합 대결 게임을 3~7개 선택해 주세요';
     dom.roomStatusDesc.textContent = isHost
-      ? '현재 2단계에서는 오목과 커넥트4(단판/3판/5판)를 바로 플레이할 수 있습니다.'
-      : '호스트가 플레이 가능한 게임을 선택하기를 기다리고 있습니다.';
+      ? `현재 ${pickedList.length}개 선택됨 · 3~7개 게임을 고르면 대결을 시작할 수 있습니다.`
+      : '호스트가 종합 대결 게임 목록을 고르고 있습니다.';
   } else {
     dom.roomStatusTitle.textContent = '양쪽 모두 준비 완료!';
     dom.roomStatusDesc.textContent = isHost
@@ -689,29 +841,127 @@ function renderRoom(state) {
   dom.selectMode.disabled = !isHost;
   dom.selectGame.disabled = !isHost;
   dom.selectOmokTimeout.disabled = !isHost;
-  dom.omokRuleGroup.hidden = state.gameId !== 'omok';
+
+  dom.singleGameGroup.hidden = isAllrounder;
+  dom.allrounderPanel.hidden = !isAllrounder;
+  dom.omokRuleGroup.hidden = isAllrounder ? !pickedList.includes('omok') : state.gameId !== 'omok';
   dom.settingsLockNote.textContent = isHost ? '호스트 권한 · 변경 시 즉시 동기화' : '호스트만 변경 가능';
 
-  const game = getGameById(state.gameId);
-  if (game) {
+  if (isAllrounder) {
+    renderAllrounderPicker(pickedList, isHost);
     dom.selectedGamePreview.innerHTML = '';
     const titleEl = document.createElement('div');
     titleEl.className = 'preview-title';
-    titleEl.textContent = `${game.icon} ${game.name}`;
+    titleEl.textContent = `🏆 종합 대결 (${pickedList.length}종 연속 승부)`;
 
     const metaEl = document.createElement('div');
     metaEl.className = 'preview-meta';
-    metaEl.textContent = `${game.categoryLabel} · ${game.duration}`;
+    metaEl.textContent = '승리 1점 · 무승부 0.5점 · 동점 시 서든데스 결승!';
 
-    const descEl = document.createElement('p');
-    descEl.className = 'preview-text';
-    descEl.textContent = game.description;
+    const listEl = document.createElement('p');
+    listEl.className = 'preview-text';
+    listEl.textContent = pickedList
+      .map((id, idx) => {
+        const g = getGameById(id);
+        return g ? `${idx + 1}. ${g.icon}${g.name}` : id;
+      })
+      .join('  ·  ');
 
-    const ctrlEl = document.createElement('p');
-    ctrlEl.className = 'preview-text';
-    ctrlEl.textContent = `조작: ${game.controls}`;
+    dom.selectedGamePreview.append(titleEl, metaEl, listEl);
+  } else {
+    const game = getGameById(state.gameId);
+    if (game) {
+      dom.selectedGamePreview.innerHTML = '';
+      const titleEl = document.createElement('div');
+      titleEl.className = 'preview-title';
+      titleEl.textContent = `${game.icon} ${game.name}`;
 
-    dom.selectedGamePreview.append(titleEl, metaEl, descEl, ctrlEl);
+      const metaEl = document.createElement('div');
+      metaEl.className = 'preview-meta';
+      metaEl.textContent = `${game.categoryLabel} · ${game.duration}`;
+
+      const descEl = document.createElement('p');
+      descEl.className = 'preview-text';
+      descEl.textContent = game.description;
+
+      const ctrlEl = document.createElement('p');
+      ctrlEl.className = 'preview-text';
+      ctrlEl.textContent = `조작: ${game.controls}`;
+
+      dom.selectedGamePreview.append(titleEl, metaEl, descEl, ctrlEl);
+    }
+  }
+}
+
+function renderAllrounderPicker(pickedList, isHost) {
+  dom.allrounderCount.textContent = `${pickedList.length} / 7 선택 (최소 3개)`;
+  dom.arRandomBtns.forEach((b) => {
+    b.disabled = !isHost;
+  });
+
+  dom.allrounderGameList.innerHTML = '';
+  getGames('all').forEach((game) => {
+    const selected = pickedList.includes(game.id);
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = `ar-chip${selected ? ' is-selected' : ''}`;
+    chip.disabled = !isHost;
+    chip.textContent = `${selected ? '✓ ' : ''}${game.icon} ${game.name}`;
+    chip.addEventListener('click', () => {
+      if (!isHost) return;
+      let next = [...pickedList];
+      if (selected) {
+        next = next.filter((id) => id !== game.id);
+      } else {
+        if (next.length >= 7) {
+          sound.playError();
+          showToast('종합 대결은 최대 7개까지 선택할 수 있습니다.', 'error');
+          return;
+        }
+        next.push(game.id);
+      }
+      sound.playClick();
+      roomManager.updateSettings({ allrounderGames: next });
+    });
+    dom.allrounderGameList.appendChild(chip);
+  });
+}
+
+function showFloatingEmote(role, emoji) {
+  const slot = role === 'host' ? dom.hostEmoteSlot : dom.guestEmoteSlot;
+  if (!slot) return;
+  slot.innerHTML = '';
+  const bubble = document.createElement('div');
+  bubble.className = 'emote-bubble';
+  bubble.textContent = emoji;
+  slot.appendChild(bubble);
+  setTimeout(() => {
+    if (bubble.parentElement === slot) bubble.remove();
+  }, 1900);
+}
+
+function appendChatLine(role, name, text) {
+  const list = dom.roomEventList;
+  if (!list) return;
+  const now = new Date();
+  const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+  const li = document.createElement('li');
+  const timeSpan = document.createElement('span');
+  timeSpan.className = 'event-time';
+  timeSpan.textContent = time;
+
+  const msgWrap = document.createElement('span');
+  const nameSpan = document.createElement('span');
+  nameSpan.className = `chat-msg-name ${role === 'host' ? 'is-host' : 'is-guest'}`;
+  nameSpan.textContent = `${name}:`;
+  msgWrap.append(nameSpan, document.createTextNode(` ${text}`));
+
+  li.append(timeSpan, msgWrap);
+  list.prepend(li);
+
+  while (list.children.length > 35) {
+    list.lastElementChild.remove();
   }
 }
 

@@ -1583,3 +1583,850 @@ button:disabled {
     padding: 26px 18px;
   }
 }
+
+/* ==========================================================================
+   Stage 3–7: Room Emotes, Short Chat, All-Rounder Picker & Virtual Controls
+   ========================================================================== */
+
+.player-card {
+  position: relative;
+}
+
+.emote-float-slot {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  z-index: 6;
+}
+
+.emote-bubble {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 12px;
+  border-radius: 14px;
+  background: rgba(17, 24, 39, 0.96);
+  border: 1px solid var(--accent-cyan);
+  font-size: 1.75rem;
+  line-height: 1;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+  animation: emote-pop 1850ms var(--ease-snappy) forwards;
+}
+
+@keyframes emote-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.75);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.08);
+  }
+  80% {
+    opacity: 1;
+    transform: translateY(-10px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-22px) scale(0.92);
+  }
+}
+
+.emote-panel {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 14px 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.emote-panel-label {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.emote-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.emote-btn {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-elevated);
+  font-size: 1.25rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 140ms var(--ease-snappy), border-color 140ms var(--ease-snappy);
+}
+
+.emote-btn:hover {
+  border-color: var(--accent-cyan);
+  transform: translateY(-2px);
+}
+
+.emote-btn:active {
+  transform: scale(0.93);
+}
+
+.room-chat-form {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.chat-input {
+  min-height: 42px;
+  padding: 8px 12px;
+  font-size: 0.88rem;
+}
+
+.chat-msg-name {
+  font-weight: 700;
+  margin-right: 4px;
+}
+
+.chat-msg-name.is-host {
+  color: var(--accent-cyan);
+}
+
+.chat-msg-name.is-guest {
+  color: var(--accent-coral);
+}
+
+/* All-Rounder Picker */
+.allrounder-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+}
+
+.allrounder-panel[hidden] {
+  display: none;
+}
+
+.ar-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ar-quick-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.allrounder-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.ar-chip {
+  min-height: 40px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: border-color 140ms var(--ease-snappy), background-color 140ms var(--ease-snappy);
+}
+
+.ar-chip.is-selected {
+  border-color: var(--accent-cyan);
+  background: var(--accent-cyan-soft);
+  color: var(--text-primary);
+}
+
+.ar-chip:disabled {
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+/* Shared Mobile Virtual Controls */
+.touch-controls-bar {
+  width: 100%;
+  max-width: 560px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 4px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.touch-controls-bar:empty {
+  display: none;
+}
+
+.virtual-joystick {
+  position: relative;
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.9);
+  border: 2px solid var(--border-strong);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  flex-shrink: 0;
+}
+
+.virtual-joystick-knob {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--accent-cyan);
+  box-shadow: 0 0 16px rgba(34, 211, 238, 0.45);
+  pointer-events: none;
+}
+
+.virtual-dpad {
+  display: grid;
+  grid-template-columns: repeat(3, 52px);
+  grid-template-rows: repeat(3, 52px);
+  gap: 4px;
+  margin: 0 auto;
+  touch-action: none;
+}
+
+.dpad-btn {
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  font-size: 1.15rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dpad-btn:active {
+  background: var(--accent-cyan-soft);
+  border-color: var(--accent-cyan);
+}
+
+.dpad-up {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.dpad-left {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.dpad-right {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+.dpad-down {
+  grid-column: 2;
+  grid-row: 3;
+}
+
+.virtual-lr {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.lr-btn {
+  width: 100%;
+  min-height: 54px;
+  touch-action: none;
+}
+
+.virtual-action-btn {
+  min-width: 112px;
+  min-height: 76px;
+  border-radius: 18px;
+  font-size: 1.05rem;
+  font-weight: 800;
+  touch-action: none;
+}
+
+/* ==========================================================================
+   Stage 3–5 Game Layouts (Baseball, Battleship, Memory, Tug, Reaction, Typing, RPS)
+   ========================================================================== */
+
+/* 4. Number Baseball */
+.bb-layout {
+  width: 100%;
+  max-width: 760px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.bb-main-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(250px, 0.95fr) minmax(0, 1.05fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.bb-pad-card {
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.bb-digit-slots {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.bb-digit-box {
+  height: 60px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 1.75rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.bb-digit-box.is-filled {
+  border-color: var(--accent-cyan);
+  color: var(--accent-cyan);
+}
+
+.bb-keypad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.bb-key-btn {
+  min-height: 46px;
+  font-family: var(--font-mono);
+  font-size: 1.05rem;
+  padding: 8px;
+}
+
+.bb-history-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.bb-history-col {
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 290px;
+}
+
+.bb-history-title {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.bb-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 250px;
+  overflow-y: auto;
+}
+
+.bb-history-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  font-family: var(--font-mono);
+  font-size: 0.88rem;
+}
+
+.bb-history-empty {
+  color: var(--text-muted);
+  justify-content: center !important;
+  font-family: var(--font-body) !important;
+  font-size: 0.82rem !important;
+}
+
+.bb-hist-guess {
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--text-primary);
+}
+
+.bb-hist-res {
+  font-weight: 700;
+  color: var(--accent-amber);
+}
+
+/* 5. Battleship */
+.bs-layout {
+  width: 100%;
+  max-width: 780px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.bs-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.bs-sub-note {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--accent-cyan);
+  text-align: center;
+}
+
+.bs-dual-boards {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.bs-board-box {
+  width: 100%;
+  max-width: 370px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bs-board-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.bs-grid {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 3px;
+  padding: 8px;
+  border-radius: 12px;
+  background: #0a1426;
+  border: 1px solid var(--border-strong);
+}
+
+.bs-cell {
+  aspect-ratio: 1 / 1;
+  min-width: 24px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #13223b;
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 120ms var(--ease-snappy), border-color 120ms var(--ease-snappy);
+}
+
+.bs-cell:hover:not(:disabled) {
+  border-color: var(--accent-cyan);
+  background: #1c355c;
+}
+
+.bs-cell.is-ship {
+  background: rgba(34, 211, 238, 0.35);
+  border-color: var(--accent-cyan);
+}
+
+.bs-cell.is-hit {
+  background: rgba(251, 113, 133, 0.35);
+  border-color: var(--accent-coral);
+  color: var(--accent-coral);
+}
+
+.bs-cell.is-sunk {
+  background: rgba(244, 63, 94, 0.58);
+  border-color: #fda4af;
+  color: #fff;
+}
+
+.bs-cell.is-miss {
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--text-muted);
+}
+
+/* 6. Memory Match */
+.mem-layout {
+  width: 100%;
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.mem-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.mem-card {
+  aspect-ratio: 1 / 1;
+  min-height: 62px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: linear-gradient(145deg, #1b2842, #121b2e);
+  color: var(--text-secondary);
+  font-size: clamp(1.4rem, 4vw, 2rem);
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 150ms var(--ease-snappy), border-color 150ms var(--ease-snappy), background 150ms var(--ease-snappy);
+}
+
+.mem-card:hover:not(:disabled) {
+  border-color: var(--accent-cyan);
+  transform: translateY(-2px);
+}
+
+.mem-card.is-flipped {
+  background: var(--bg-surface-elevated);
+  border-color: var(--accent-cyan);
+  color: var(--text-primary);
+}
+
+.mem-card.is-matched {
+  background: rgba(52, 211, 153, 0.14);
+  border-color: var(--accent-emerald);
+  opacity: 0.78;
+}
+
+/* 12. Tug of War */
+.tug-layout {
+  width: 100%;
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+}
+
+.tug-track-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px;
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+}
+
+.tug-labels {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 700;
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.tug-track {
+  position: relative;
+  width: 100%;
+  height: 28px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(34, 211, 238, 0.25), rgba(148, 163, 184, 0.14) 50%, rgba(251, 113, 133, 0.25));
+  border: 1px solid var(--border-strong);
+  overflow: hidden;
+}
+
+.tug-center-line {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: rgba(255, 255, 255, 0.45);
+  transform: translateX(-50%);
+}
+
+.tug-marker {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--accent-amber);
+  border: 3px solid #fff;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 18px rgba(251, 191, 36, 0.65);
+  transition: left 75ms linear;
+}
+
+.tug-mash-btn {
+  width: 100%;
+  min-height: 112px;
+  font-size: 1.35rem;
+  font-weight: 800;
+  border-radius: 18px;
+  touch-action: manipulation;
+}
+
+/* 13. Reaction Speed */
+.rx-pad {
+  width: 100%;
+  max-width: 560px;
+  min-height: 320px;
+  border-radius: var(--radius-lg);
+  border: 2px solid var(--border-strong);
+  background: var(--bg-surface-elevated);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 28px;
+  text-align: center;
+  touch-action: manipulation;
+  user-select: none;
+  transition: background-color 90ms linear, border-color 90ms linear;
+}
+
+.rx-pad.is-wait {
+  background: #45121d;
+  border-color: var(--accent-coral);
+}
+
+.rx-pad.is-go {
+  background: #064e3b;
+  border-color: var(--accent-emerald);
+  box-shadow: 0 0 42px rgba(52, 211, 153, 0.35);
+}
+
+.rx-pad.is-tapped,
+.rx-pad.is-done {
+  background: #172554;
+  border-color: var(--accent-cyan);
+}
+
+.rx-big-text {
+  font-family: var(--font-display);
+  font-size: clamp(1.8rem, 4.5vw, 2.8rem);
+  font-weight: 800;
+  color: #fff;
+}
+
+.rx-sub-text {
+  font-size: 0.96rem;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+/* 14. Typing Duel */
+.tp-layout {
+  width: 100%;
+  max-width: 620px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.tp-card {
+  width: 100%;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.tp-prompt {
+  font-size: clamp(1.1rem, 2.8vw, 1.38rem);
+  font-weight: 700;
+  line-height: 1.65;
+  color: var(--text-secondary);
+  word-break: keep-all;
+}
+
+.tp-char-ok {
+  color: var(--accent-emerald);
+}
+
+.tp-char-err {
+  color: var(--accent-coral);
+  text-decoration: underline wavy var(--accent-coral);
+}
+
+.tp-char-cur {
+  color: var(--accent-cyan);
+}
+
+.tp-typo-hint {
+  min-height: 20px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--accent-coral);
+}
+
+.tp-input {
+  font-size: 1.08rem;
+  min-height: 52px;
+}
+
+/* 15. Rock Paper Scissors */
+.rps-layout {
+  width: 100%;
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+}
+
+.rps-showdown {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.rps-player-box {
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 20px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+
+.rps-player-name {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.rps-big-icon {
+  font-size: 3.4rem;
+  line-height: 1.1;
+}
+
+.rps-state-text {
+  font-size: 0.86rem;
+  color: var(--accent-cyan);
+  font-weight: 600;
+}
+
+.rps-choice-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.rps-choice-btn {
+  min-height: 74px;
+  border-radius: 14px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  font-size: 1.05rem;
+  font-weight: 700;
+  transition: transform 140ms var(--ease-snappy), border-color 140ms var(--ease-snappy), background 140ms var(--ease-snappy);
+}
+
+.rps-choice-btn:hover:not(:disabled) {
+  border-color: var(--accent-cyan);
+  transform: translateY(-2px);
+}
+
+.rps-choice-btn.is-selected {
+  border-color: var(--accent-cyan);
+  background: var(--accent-cyan-soft);
+  color: var(--accent-cyan);
+}
+
+@media (max-width: 720px) {
+  .bb-main-grid,
+  .bs-dual-boards {
+    grid-template-columns: 1fr;
+  }
+
+  .mem-grid {
+    gap: 7px;
+  }
+
+  .allrounder-grid {
+    grid-template-columns: 1fr;
+  }
+}
+

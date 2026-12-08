@@ -10,6 +10,7 @@ const modalFooter = document.getElementById('modal-footer');
 const modalCloseBtn = document.getElementById('modal-close');
 
 let modalEscapeHandler = null;
+let modalOnCloseCallback = null;
 
 export function showToast(message, type = 'info', durationMs = 2800) {
   if (!toastContainer) return;
@@ -27,12 +28,13 @@ export function showToast(message, type = 'info', durationMs = 2800) {
   }, durationMs);
 }
 
-export function openModal({ title, bodyElements = [], actions = [] }) {
+export function openModal({ title, bodyElements = [], actions = [], onClose = null }) {
   if (!modalBackdrop) return;
 
   modalTitle.textContent = title;
   modalBody.innerHTML = '';
   modalFooter.innerHTML = '';
+  modalOnCloseCallback = typeof onClose === 'function' ? onClose : null;
 
   bodyElements.forEach((el) => {
     if (typeof el === 'string') {
@@ -62,23 +64,31 @@ export function openModal({ title, bodyElements = [], actions = [] }) {
 
   modalBackdrop.hidden = false;
 
+  if (modalEscapeHandler) {
+    window.removeEventListener('keydown', modalEscapeHandler);
+  }
   modalEscapeHandler = (e) => {
     if (e.key === 'Escape') closeModal();
   };
   window.addEventListener('keydown', modalEscapeHandler);
 }
 
-export function closeModal() {
+export function closeModal({ silent = false } = {}) {
   if (!modalBackdrop) return;
   modalBackdrop.hidden = true;
   if (modalEscapeHandler) {
     window.removeEventListener('keydown', modalEscapeHandler);
     modalEscapeHandler = null;
   }
+  const cb = modalOnCloseCallback;
+  modalOnCloseCallback = null;
+  if (!silent && cb) {
+    cb();
+  }
 }
 
 if (modalCloseBtn) {
-  modalCloseBtn.addEventListener('click', closeModal);
+  modalCloseBtn.addEventListener('click', () => closeModal());
 }
 if (modalBackdrop) {
   modalBackdrop.addEventListener('click', (e) => {
