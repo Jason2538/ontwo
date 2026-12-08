@@ -11,6 +11,7 @@ const modalCloseBtn = document.getElementById('modal-close');
 
 let modalEscapeHandler = null;
 let modalOnCloseCallback = null;
+let modalCloseTimer = null;
 
 export function showToast(message, type = 'info', durationMs = 2800) {
   if (!toastContainer) return;
@@ -62,6 +63,11 @@ export function openModal({ title, bodyElements = [], actions = [], onClose = nu
     modalFooter.appendChild(btn);
   });
 
+  if (modalCloseTimer) {
+    clearTimeout(modalCloseTimer);
+    modalCloseTimer = null;
+  }
+  modalBackdrop.classList.remove('is-closing');
   modalBackdrop.hidden = false;
 
   if (modalEscapeHandler) {
@@ -74,14 +80,26 @@ export function openModal({ title, bodyElements = [], actions = [], onClose = nu
 }
 
 export function closeModal({ silent = false } = {}) {
-  if (!modalBackdrop) return;
-  modalBackdrop.hidden = true;
+  if (!modalBackdrop || modalBackdrop.hidden) return;
   if (modalEscapeHandler) {
     window.removeEventListener('keydown', modalEscapeHandler);
     modalEscapeHandler = null;
   }
   const cb = modalOnCloseCallback;
   modalOnCloseCallback = null;
+
+  if (modalCloseTimer) {
+    clearTimeout(modalCloseTimer);
+    modalCloseTimer = null;
+  }
+
+  modalBackdrop.classList.add('is-closing');
+  modalCloseTimer = setTimeout(() => {
+    modalCloseTimer = null;
+    modalBackdrop.classList.remove('is-closing');
+    modalBackdrop.hidden = true;
+  }, 150);
+
   if (!silent && cb) {
     cb();
   }
@@ -105,24 +123,22 @@ export function renderGameCatalog(games, onCardClick) {
 
   grid.innerHTML = '';
 
-  games.forEach((game) => {
+  games.forEach((game, idx) => {
     const card = document.createElement('button');
     card.type = 'button';
-    card.className = 'game-card';
+    card.className = 'game-card is-entering';
+    card.style.setProperty('--card-idx', String(Math.min(idx, 14)));
 
-    const top = document.createElement('div');
-    top.className = 'game-card-top';
+    const head = document.createElement('div');
+    head.className = 'game-card-head';
 
     const icon = document.createElement('span');
     icon.className = 'game-icon';
     icon.setAttribute('aria-hidden', 'true');
     icon.textContent = game.icon;
 
-    const statusText = document.createElement('span');
-    statusText.className = 'game-stage-text is-ready';
-    statusText.textContent = '바로 플레이';
-
-    top.append(icon, statusText);
+    const heading = document.createElement('div');
+    heading.className = 'game-card-heading';
 
     const title = document.createElement('h3');
     title.className = 'game-title';
@@ -132,11 +148,14 @@ export function renderGameCatalog(games, onCardClick) {
     meta.className = 'game-meta';
     meta.textContent = `${game.categoryLabel} · ${game.duration}`;
 
+    heading.append(title, meta);
+    head.append(icon, heading);
+
     const desc = document.createElement('p');
     desc.className = 'game-desc';
     desc.textContent = game.description;
 
-    card.append(top, title, meta, desc);
+    card.append(head, desc);
     card.addEventListener('click', () => onCardClick(game));
     grid.appendChild(card);
   });

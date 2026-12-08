@@ -32,38 +32,38 @@ const DEFAULT_GAME_BY_CAP = { 2: 'omok', 3: 'p3_sumo', 4: 'p4_hockey' };
 const THEME_PRESETS = {
   apple: {
     label: '애플 스튜디오',
-    eyebrow: '2인 · 3인 · 4인 실시간 멀티플레이 · 모바일 / 태블릿 / PC',
+    eyebrow: '2인 · 3인 · 4인 실시간 멀티플레이',
     card1: {
       src: './src/assets/images/apple_hero_arena_1796703713783.jpg',
       alt: '메이플 우드 오목판과 실버 알루미늄 에어하키가 놓인 미니멀 스튜디오 테이블',
-      kicker: '2P SIGNATURE STUDIO',
-      title: '정통 오목 · 초저마찰 드래그 에어하키',
-      desc: '흑만 뚫린 3-3 금수(백 3-3 허용) 비자나무 오목과 드래그 전용 에어하키, 육목·쿼리도·야추·체인 리액션 등 41종의 2인 대전.',
+      kicker: '2인 시그니처 대전',
+      title: '정통 오목 · 드래그 에어하키',
+      desc: '흑만 뚫린 3-3 금수(백 3-3 허용) 오목과 에어하키, 육목·쿼리도·야추 등 41종의 2인 대전.',
     },
     card2: {
       src: './src/assets/images/apple_quad_party_1796703714334.jpg',
       alt: '파랑, 빨강, 오렌지, 초록 네 개의 아노다이징 퍽이 놓인 4인 프로스트 글래스 아레나',
-      kicker: '3P · 4P MULTIPLAYER ARENA',
-      title: '3인 트리오 40종 · 4인 쿼드 파티 40종',
-      desc: '4방향 쿼드 에어하키, 스모 로얄, 나눔과 배신, 타워 쌓기, 초성 퀴즈까지 최대 4명이 끊김 없이 함께 대결합니다.',
+      kicker: '3인 · 4인 파티 아레나',
+      title: '트리오 40종 · 쿼드 파티 40종',
+      desc: '쿼드 에어하키, 스모 로얄, 나눔과 배신, 타워 쌓기까지 최대 4명이 함께 대결합니다.',
     },
   },
   rezero: {
-    label: '리제로 월광 테마',
-    eyebrow: '✦ RE:ZERO 월광 에디션 · 2인 · 3인 · 4인 실시간 멀티플레이',
+    label: '리제로 월광',
+    eyebrow: '리제로 월광 에디션 · 2인 · 3인 · 4인 멀티플레이',
     card1: {
       src: './src/assets/images/rezero_hero_mansion_1796705968521.jpg',
       alt: '은빛 초승달과 얼음 결정이 빛나는 설원 저택 정원의 판타지 야경',
-      kicker: 'ROZWAAL MANOR · SILVER TWILIGHT',
-      title: '월광 설원 저택 · 2인 정통 대전',
-      desc: '은빛 달빛과 얼음 결정이 깃든 리제로 테마에서 오목·에어하키·육목·야추 등 41종의 2인 승부를 즐겨보세요.',
+      kicker: '월광 설원 저택 · 2인 대전',
+      title: '은빛 달빛 아래 2인 정통 승부',
+      desc: '오목·에어하키·육목·야추 등 41종의 2인 대전을 차분한 월광 테마에서 즐겨보세요.',
     },
     card2: {
       src: './src/assets/images/rezero_quad_sanctuary_1796705970050.jpg',
       alt: '자수정, 빙결, 홍련, 황금 네 개의 원소 결정이 빛나는 밤숲 성역 결계 아레나',
-      kicker: 'SANCTUARY · FOUR ELEMENTS ARENA',
-      title: '성역의 결계 · 3인 트리오 & 4인 쿼드 파티',
-      desc: '자수정·빙결·홍련·황금 4원소 결계 아레나에서 친구들과 최대 4인 실시간 파티 게임 80종을 펼칩니다.',
+      kicker: '성역의 결계 · 3·4인 파티',
+      title: '트리오 40종 · 쿼드 파티 40종',
+      desc: '친구들과 최대 4인 실시간 파티 게임 80종을 한 방에서 바로 펼칩니다.',
     },
   },
 };
@@ -255,7 +255,7 @@ function initGameCountsUI() {
     dom.summarySplitLabel.textContent = `2인 ${counts.p2} · 3인 ${counts.p3} · 4인 ${counts.p4}`;
   }
   if (dom.catalogHeading) {
-    dom.catalogHeading.textContent = `아레나 게임 라인업 (총 ${counts.total}종)`;
+    dom.catalogHeading.textContent = `게임 라인업 (${counts.total}종)`;
   }
 
   const createLabels = { 2: `2인 · ${counts.p2}종`, 3: `3인 · ${counts.p3}종`, 4: `4인 · ${counts.p4}종` };
