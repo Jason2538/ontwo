@@ -24,9 +24,49 @@ import './games/index.js';
 import { getGameById, getGameCounts, getGames } from './games/registry.js';
 
 const NICKNAME_STORAGE_KEY = 'duel_arena_nickname';
+const THEME_STORAGE_KEY = 'duel_arena_theme';
 const RANDOM_ADJECTIVES = ['번개', '스튜디오', '질풍', '전설의', '무적', '반짝', '쾌속', '은하'];
 const RANDOM_NOUNS = ['여우', '호랑이', '오목왕', '펭귄', '로봇', '매', '기사', '냥이'];
 const DEFAULT_GAME_BY_CAP = { 2: 'omok', 3: 'p3_sumo', 4: 'p4_hockey' };
+
+const THEME_PRESETS = {
+  apple: {
+    label: '애플 스튜디오',
+    eyebrow: '2인 · 3인 · 4인 실시간 멀티플레이 · 모바일 / 태블릿 / PC',
+    card1: {
+      src: './src/assets/images/apple_hero_arena_1796703713783.jpg',
+      alt: '메이플 우드 오목판과 실버 알루미늄 에어하키가 놓인 미니멀 스튜디오 테이블',
+      kicker: '2P SIGNATURE STUDIO',
+      title: '정통 오목 · 초저마찰 드래그 에어하키',
+      desc: '뚫린 3-3 금수(막힌 3-3 허용) 비자나무 오목과 드래그 전용 알루미늄 에어하키, 체커·헥스·만칼라 등 31종의 2인 대전.',
+    },
+    card2: {
+      src: './src/assets/images/apple_quad_party_1796703714334.jpg',
+      alt: '파랑, 빨강, 오렌지, 초록 네 개의 아노다이징 퍽이 놓인 4인 프로스트 글래스 아레나',
+      kicker: '3P · 4P MULTIPLAYER ARENA',
+      title: '3인 트리오 30종 · 4인 쿼드 파티 30종',
+      desc: '4방향 쿼드 에어하키, 스모 로얄, 5×5 스피드 빙고, 라이어 투표까지 최대 4명이 끊김 없이 함께 대결합니다.',
+    },
+  },
+  rezero: {
+    label: '리제로 월광 테마',
+    eyebrow: '✦ RE:ZERO 월광 에디션 · 2인 · 3인 · 4인 실시간 멀티플레이',
+    card1: {
+      src: './src/assets/images/rezero_hero_mansion_1796705968521.jpg',
+      alt: '은빛 초승달과 얼음 결정이 빛나는 설원 저택 정원의 판타지 야경',
+      kicker: 'ROZWAAL MANOR · SILVER TWILIGHT',
+      title: '월광 설원 저택 · 2인 정통 대전',
+      desc: '은빛 달빛과 얼음 결정이 깃든 리제로 테마에서 오목·에어하키·퐁 등 31종의 2인 승부를 즐겨보세요.',
+    },
+    card2: {
+      src: './src/assets/images/rezero_quad_sanctuary_1796705970050.jpg',
+      alt: '자수정, 빙결, 홍련, 황금 네 개의 원소 결정이 빛나는 밤숲 성역 결계 아레나',
+      kicker: 'SANCTUARY · FOUR ELEMENTS ARENA',
+      title: '성역의 결계 · 3인 트리오 & 4인 쿼드 파티',
+      desc: '자수정·빙결·홍련·황금 4원소 결계 아레나에서 친구들과 최대 4인 실시간 파티 게임 60종을 펼칩니다.',
+    },
+  },
+};
 
 // DOM 참조
 const dom = {
@@ -36,6 +76,17 @@ const dom = {
   soundIcon: document.getElementById('sound-icon'),
   soundLabel: document.getElementById('sound-label'),
   connectionNotice: document.getElementById('connection-notice'),
+
+  themeBtns: Array.from(document.querySelectorAll('[data-theme-choice]')),
+  heroEyebrow: document.getElementById('hero-eyebrow'),
+  showcaseImg1: document.getElementById('showcase-img-1'),
+  showcaseKicker1: document.getElementById('showcase-kicker-1'),
+  showcaseTitle1: document.getElementById('showcase-title-1'),
+  showcaseDesc1: document.getElementById('showcase-desc-1'),
+  showcaseImg2: document.getElementById('showcase-img-2'),
+  showcaseKicker2: document.getElementById('showcase-kicker-2'),
+  showcaseTitle2: document.getElementById('showcase-title-2'),
+  showcaseDesc2: document.getElementById('showcase-desc-2'),
 
   summaryTotalCount: document.getElementById('summary-total-count'),
   summarySplitLabel: document.getElementById('summary-split-label'),
@@ -133,6 +184,7 @@ let lastEmoteSentAt = 0;
 // ============================================================================
 
 function init() {
+  initTheme();
   initSoundUI();
   initGameCountsUI();
   initConnectionNotice();
@@ -142,6 +194,58 @@ function init() {
   populateGameSelect(2);
   bindEvents();
   handleInviteQueryParam();
+}
+
+function initTheme() {
+  let saved = 'apple';
+  try {
+    const raw = localStorage.getItem(THEME_STORAGE_KEY);
+    if (raw === 'rezero' || raw === 'apple') saved = raw;
+  } catch {
+    saved = 'apple';
+  }
+  applyTheme(saved, { silent: true });
+}
+
+function applyTheme(themeId, { silent = false } = {}) {
+  const safeId = themeId === 'rezero' ? 'rezero' : 'apple';
+  const preset = THEME_PRESETS[safeId];
+
+  document.documentElement.dataset.theme = safeId;
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, safeId);
+  } catch {
+    // 저장 불가 환경 무시
+  }
+
+  dom.themeBtns.forEach((btn) => {
+    const active = btn.dataset.themeChoice === safeId;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+
+  if (dom.heroEyebrow) dom.heroEyebrow.textContent = preset.eyebrow;
+
+  if (dom.showcaseImg1) {
+    dom.showcaseImg1.src = preset.card1.src;
+    dom.showcaseImg1.alt = preset.card1.alt;
+  }
+  if (dom.showcaseKicker1) dom.showcaseKicker1.textContent = preset.card1.kicker;
+  if (dom.showcaseTitle1) dom.showcaseTitle1.textContent = preset.card1.title;
+  if (dom.showcaseDesc1) dom.showcaseDesc1.textContent = preset.card1.desc;
+
+  if (dom.showcaseImg2) {
+    dom.showcaseImg2.src = preset.card2.src;
+    dom.showcaseImg2.alt = preset.card2.alt;
+  }
+  if (dom.showcaseKicker2) dom.showcaseKicker2.textContent = preset.card2.kicker;
+  if (dom.showcaseTitle2) dom.showcaseTitle2.textContent = preset.card2.title;
+  if (dom.showcaseDesc2) dom.showcaseDesc2.textContent = preset.card2.desc;
+
+  if (!silent) {
+    sound.playClick();
+    showToast(`${preset.label}가 적용되었습니다.`, 'success', 2200);
+  }
 }
 
 function initGameCountsUI() {
@@ -445,6 +549,15 @@ function bindEvents() {
   dom.btnSoundToggle.addEventListener('click', () => {
     sound.toggleMute();
     initSoundUI();
+  });
+
+  // 아레나 테마 전환 (애플 스튜디오 / 리제로 테마)
+  dom.themeBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextTheme = btn.dataset.themeChoice;
+      if (document.documentElement.dataset.theme === nextTheme) return;
+      applyTheme(nextTheme);
+    });
   });
 
   dom.btnRandomNick.addEventListener('click', () => {
