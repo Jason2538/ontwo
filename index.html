@@ -3,15 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>듀얼 아레나 (DUEL ARENA) — 2인·3인 온라인 미니게임</title>
+    <title>듀얼 아레나 (DUEL ARENA) — 2·3·4인 온라인 미니게임 91종</title>
     <meta
       name="description"
-      content="친구와 방 코드로 바로 입장해 2인 21종과 3인 전용 20종, 총 41종의 온라인 미니게임을 즐기는 듀얼 아레나."
+      content="설치 없이 방 코드 하나로 친구들과 바로 붙는 2인·3인·4인 온라인 미니게임 91종. 오목, 에어하키, 쿼드 파티 게임까지 한곳에서."
     />
     <meta property="og:title" content="듀얼 아레나 (DUEL ARENA)" />
     <meta
       property="og:description"
-      content="친구와 방 코드로 바로 입장해 2인 21종과 3인 전용 20종, 총 41종의 온라인 미니게임을 즐기는 듀얼 아레나."
+      content="설치 없이 방 코드 하나로 친구들과 바로 붙는 2인·3인·4인 온라인 미니게임 91종."
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
@@ -19,7 +19,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+KR:wght@400;500;700&family=Outfit:wght@600;700;800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+KR:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
       rel="stylesheet"
     />
     <link rel="stylesheet" href="./css/style.css" />
@@ -35,14 +35,14 @@
   </head>
   <body>
     <div id="app" class="app-shell">
-      <!-- 상단 네비게이션 (3-Zone Contract) -->
+      <!-- 상단 네비게이션 (Apple Frosted 3-Zone Contract) -->
       <header class="topbar">
         <a href="#home" id="brand-link" class="brand-wordmark">DUEL ARENA</a>
 
         <nav class="topbar-nav" aria-label="주요 메뉴">
           <button type="button" class="nav-link is-active" data-nav="home">로비</button>
-          <button type="button" class="nav-link" data-nav="catalog">게임 목록</button>
-          <button type="button" class="nav-link" data-nav="guide">진행 안내</button>
+          <button type="button" class="nav-link" data-nav="catalog">게임 91종</button>
+          <button type="button" class="nav-link" data-nav="guide">이용 안내</button>
         </nav>
 
         <div class="topbar-actions">
@@ -66,38 +66,38 @@
           <div id="connection-notice" class="notice-bar" hidden></div>
 
           <div class="hero-grid">
-            <!-- 좌측: 타이틀 & 진입 카드 -->
+            <!-- 좌측: 애플 스타일 미니멀 히어로 -->
             <div class="hero-intro">
-              <p class="eyebrow">2인·3인 실시간 온라인 대전 · 모바일 / 태블릿 / PC 지원</p>
+              <p class="eyebrow">2인 · 3인 · 4인 실시간 멀티플레이 · 모바일 / 태블릿 / PC</p>
               <h1 id="hero-title" class="hero-title">
-                방 코드 하나로 친구들과 바로 붙는<br />41종 미니게임 아레나
+                방 코드 하나로 바로 시작하는<br />91종 프리미엄 미니게임.
               </h1>
               <p class="hero-desc">
-                설치도 회원가입도, 레벨 제한도 없습니다. 1대1 대전 21종에 더해 3명이 함께 즐기는
-                3인 전용 미니게임 20종까지 방 코드 하나로 즉시 플레이할 수 있습니다.
+                로그인도 설치도 필요 없습니다. 2인 정통 보드·아케이드 31종, 3인 트리오 30종,
+                4인 쿼드 파티 30종을 방 코드 하나로 친구들과 부드럽게 즐겨보세요.
               </p>
 
-              <div class="mode-summary-row" aria-label="지원 모드">
+              <div class="mode-summary-row" aria-label="지원 현황">
                 <div class="summary-item">
-                  <span class="summary-value">41종</span>
-                  <span class="summary-label">2인 21종 · 3인 20종</span>
+                  <span id="summary-total-count" class="summary-value">91종</span>
+                  <span id="summary-split-label" class="summary-label">2인 31 · 3인 30 · 4인 30</span>
                 </div>
                 <div class="summary-item">
-                  <span class="summary-value">2인 / 3인</span>
-                  <span class="summary-label">인원별 전용 방 &amp; 빠른 매칭</span>
+                  <span class="summary-value">2 · 3 · 4인</span>
+                  <span class="summary-label">인원 자동 인식 &amp; 빠른 매칭</span>
                 </div>
                 <div class="summary-item">
-                  <span class="summary-value">종합 대결</span>
-                  <span class="summary-label">연속 점수 합산 &amp; 누적 재대결</span>
+                  <span class="summary-value">누적 재대결</span>
+                  <span class="summary-label">종합 대결 &amp; 서든데스 지원</span>
                 </div>
               </div>
             </div>
 
-            <!-- 우측: 닉네임 + 방 만들기 / 방 코드 입장 패널 -->
+            <!-- 우측: 닉네임 + 2/3/4인 방 만들기 / 방 코드 입장 패널 -->
             <div class="entry-panel" role="region" aria-label="대전 입장">
               <div class="panel-header">
                 <h2 class="panel-title">대전 시작하기</h2>
-                <p class="panel-sub">닉네임을 정하고 방을 만들거나 코드로 입장하세요.</p>
+                <p class="panel-sub">닉네임을 입력하고 인원수를 선택하거나 방 코드로 입장하세요.</p>
               </div>
 
               <div class="form-group">
@@ -117,12 +117,15 @@
 
               <div class="form-group">
                 <span class="form-label">대전 인원 선택</span>
-                <div class="player-mode-toggle" role="group" aria-label="대전 인원">
+                <div class="player-mode-toggle is-triple" role="group" aria-label="대전 인원">
                   <button type="button" id="create-mode-2p" class="mode-toggle-btn is-active" data-players="2">
-                    👥 2인 대결 (21종)
+                    2인 · 31종
                   </button>
                   <button type="button" id="create-mode-3p" class="mode-toggle-btn" data-players="3">
-                    🔥 3인 대결 (20종)
+                    3인 · 30종
+                  </button>
+                  <button type="button" id="create-mode-4p" class="mode-toggle-btn" data-players="4">
+                    4인 · 30종
                   </button>
                 </div>
               </div>
@@ -134,7 +137,7 @@
               </div>
 
               <div class="divider-line">
-                <span>또는 친구의 방 코드 입력 (2인·3인 자동 인식)</span>
+                <span>또는 친구의 방 코드 입력 (2·3·4인 자동 인식)</span>
               </div>
 
               <form id="form-join-room" class="join-form" novalidate>
@@ -156,30 +159,87 @@
 
               <div class="quick-match-row">
                 <button type="button" id="btn-quick-match" class="btn-ghost-full">
-                  ⚡ 빠른 매칭 (2인 1:1 대기열)
+                  빠른 매칭 (2인 1:1 대기열)
                 </button>
               </div>
             </div>
           </div>
 
-          <!-- 게임 카탈로그 미리보기 (플러그인 레지스트리 자동 렌더링) -->
+          <!-- 애플 스튜디오 비주얼 쇼케이스 -->
+          <section class="arena-visual-strip" aria-label="아레나 스튜디오 하이라이트">
+            <article class="arena-showcase-card">
+              <div class="arena-showcase-media">
+                <img
+                  src="./src/assets/images/apple_hero_arena_1796703713783.jpg"
+                  alt="메이플 우드 오목판과 실버 알루미늄 에어하키가 놓인 미니멀 스튜디오 테이블"
+                  referrerpolicy="no-referrer"
+                  draggable="false"
+                  loading="eager"
+                  decoding="async"
+                />
+              </div>
+              <div class="arena-showcase-footer">
+                <span class="arena-showcase-kicker">2P SIGNATURE STUDIO</span>
+                <h2 class="arena-showcase-title">정통 오목 · 초저마찰 드래그 에어하키</h2>
+                <p class="arena-showcase-desc">
+                  뚫린 3-3 금수(막힌 3-3 허용) 비자나무 오목과 드래그 전용 알루미늄 에어하키, 체커·헥스·만칼라 등 31종의 2인 대전.
+                </p>
+              </div>
+            </article>
+
+            <article class="arena-showcase-card">
+              <div class="arena-showcase-media">
+                <img
+                  src="./src/assets/images/apple_quad_party_1796703714334.jpg"
+                  alt="파랑, 빨강, 오렌지, 초록 네 개의 아노다이징 퍽이 놓인 4인 프로스트 글래스 아레나"
+                  referrerpolicy="no-referrer"
+                  draggable="false"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
+              <div class="arena-showcase-footer">
+                <span class="arena-showcase-kicker is-quad">3P · 4P MULTIPLAYER ARENA</span>
+                <h2 class="arena-showcase-title">3인 트리오 30종 · 4인 쿼드 파티 30종</h2>
+                <p class="arena-showcase-desc">
+                  4방향 쿼드 에어하키, 스모 로얄, 5×5 스피드 빙고, 라이어 투표까지 최대 4명이 끊김 없이 함께 대결합니다.
+                </p>
+              </div>
+            </article>
+          </section>
+
+          <!-- 게임 카탈로그 (91종 레지스트리 자동 렌더링 + 인원 탭 + 카테고리 + 검색) -->
           <section id="section-catalog" class="catalog-section" aria-labelledby="catalog-heading">
             <div class="section-header">
               <div>
-                <h2 id="catalog-heading" class="section-title">아레나 게임 라인업 (총 41종)</h2>
+                <h2 id="catalog-heading" class="section-title">아레나 게임 라인업 (총 91종)</h2>
                 <p class="section-sub">
-                  2인 대결 21종과 3인 전용 20종 모두 바로 플레이할 수 있습니다. 카드를 누르면 규칙 확인과 1클릭 방 만들기가 가능합니다.
+                  인원수를 선택해 원하는 게임을 찾아보세요. 카드를 누르면 규칙 확인과 1클릭 방 만들기가 바로 열립니다.
                 </p>
               </div>
 
               <div class="catalog-controls-stack">
-                <div id="catalog-player-tabs" class="player-mode-toggle is-compact" role="tablist" aria-label="인원별 게임 보기">
-                  <button type="button" id="catalog-2p" class="mode-toggle-btn is-active" data-catalog-players="2" role="tab" aria-selected="true">
-                    2인 게임 (21)
-                  </button>
-                  <button type="button" id="catalog-3p" class="mode-toggle-btn" data-catalog-players="3" role="tab" aria-selected="false">
-                    3인 전용 (20)
-                  </button>
+                <div class="catalog-top-row">
+                  <div id="catalog-player-tabs" class="player-mode-toggle is-triple is-compact" role="tablist" aria-label="인원별 게임 보기">
+                    <button type="button" id="catalog-2p" class="mode-toggle-btn is-active" data-catalog-players="2" role="tab" aria-selected="true">
+                      2인 (31)
+                    </button>
+                    <button type="button" id="catalog-3p" class="mode-toggle-btn" data-catalog-players="3" role="tab" aria-selected="false">
+                      3인 (30)
+                    </button>
+                    <button type="button" id="catalog-4p" class="mode-toggle-btn" data-catalog-players="4" role="tab" aria-selected="false">
+                      4인 (30)
+                    </button>
+                  </div>
+
+                  <input
+                    id="input-catalog-search"
+                    type="search"
+                    class="text-input catalog-search-input"
+                    placeholder="게임 이름 검색..."
+                    aria-label="게임 이름 검색"
+                    autocomplete="off"
+                  />
                 </div>
 
                 <div id="catalog-filters" class="filter-bar" role="tablist" aria-label="게임 분류 필터">
@@ -208,37 +268,37 @@
               <div>
                 <h2 id="guide-heading" class="section-title">듀얼 아레나 플레이 가이드</h2>
                 <p class="section-sub">
-                  2인 21종 + 3인 전용 20종 미니게임, 종합 대결(올라운더), 빠른 매칭, 모바일 터치 및 PC 키보드 조작을 모두 지원합니다.
+                  2인 · 3인 · 4인 멀티플레이, 종합 대결, 누적 점수 재대결, 모바일 터치 및 PC 키보드 조작을 모두 지원합니다.
                 </p>
               </div>
             </div>
             <div class="guide-grid">
               <article class="guide-card">
-                <h3 class="guide-card-title">01. 방 코드 공유 &amp; 빠른 매칭</h3>
+                <h3 class="guide-card-title">01. 정확한 2·3·4인 방 매칭</h3>
                 <p class="guide-card-body">
-                  방 만들기 시 헷갈리는 글자(0, O, 1, I)를 뺀 5자리 코드와 <code>?room=코드</code> 초대 링크가 발급됩니다.
-                  친구가 없다면 "빠른 매칭"으로 대기 중인 상대와 바로 연결될 수 있습니다.
+                  호스트가 선택한 인원수(2인·3인·4인)가 방의 절대 기준으로 고정되며,
+                  친구가 5자리 코드나 <code>?room=코드</code> 링크로 들어오면 빈 슬롯에 충돌 없이 배정됩니다.
                 </p>
               </article>
               <article class="guide-card">
-                <h3 class="guide-card-title">02. 21종 미니게임 &amp; 종합 대결</h3>
+                <h3 class="guide-card-title">02. 91종 게임 &amp; 누적 재대결</h3>
                 <p class="guide-card-body">
-                  단판, 3판 2선승, 5판 3선승은 물론 3~7개 게임을 골라 연속으로 치르는 "종합 대결" 모드를 지원합니다.
-                  종합 점수가 동점이면 반응속도·가위바위보·암산 서든데스로 우승자를 가립니다.
+                  단판, 3판 2선승, 5판 3선승, 3~7개 게임을 묶는 종합 대결까지 지원합니다.
+                  재대결 버튼을 누르면 직전 경기 점수가 그대로 이어져 연승 기록이 쌓입니다.
                 </p>
               </article>
               <article class="guide-card">
-                <h3 class="guide-card-title">03. 모바일 · 태블릿 · PC 완벽 호환</h3>
+                <h3 class="guide-card-title">03. 터치·드래그 최적화 엔진</h3>
                 <p class="guide-card-body">
-                  실시간 게임은 호스트 기준 20Hz 물리 동기화와 보간 렌더링으로 부드럽게 동작하며,
-                  모바일 화면에서는 가상 조이스틱·방향 패드·터치 버튼이 자동으로 표시됩니다.
+                  모바일과 태블릿에서 게임 화면을 길게 누르거나 드래그할 때 이미지로 오인되지 않도록
+                  브라우저 기본 제스처를 완벽 차단하고, 20Hz 실시간 보간으로 부드럽게 동기화합니다.
                 </p>
               </article>
             </div>
           </section>
         </section>
 
-        <!-- 2. 대기실 (방 화면) -->
+        <!-- 2. 대기실 (방 화면 — 2인 / 3인 / 4인 자동 전환) -->
         <section id="view-room" class="view" aria-labelledby="room-heading">
           <div class="room-topbar">
             <button type="button" id="btn-leave-room" class="btn-secondary">
@@ -255,10 +315,10 @@
           </div>
 
           <div class="room-layout">
-            <!-- 플레이어 VS 대진 영역 (2인 / 3인 자동 전환) -->
+            <!-- 플레이어 VS 대진 영역 (2인 / 3인 / 4인 자동 전환) -->
             <div class="room-main-column">
               <div id="versus-board" class="versus-board">
-                <!-- 호스트 슬롯 -->
+                <!-- 호스트 P1 슬롯 -->
                 <article id="slot-host" class="player-card is-host">
                   <div id="host-emote-slot" class="emote-float-slot" aria-live="polite"></div>
                   <div class="player-role-line">
@@ -270,7 +330,7 @@
                   <p id="host-ready-state" class="ready-state">준비 전</p>
                 </article>
 
-                <div class="versus-divider" aria-hidden="true">VS</div>
+                <div id="vs-divider-1" class="versus-divider" aria-hidden="true">VS</div>
 
                 <!-- 게스트 P2 슬롯 -->
                 <article id="slot-guest" class="player-card is-guest is-empty">
@@ -286,7 +346,7 @@
 
                 <div id="vs-divider-2" class="versus-divider" aria-hidden="true" hidden>VS</div>
 
-                <!-- 게스트 P3 슬롯 (3인 방 전용) -->
+                <!-- 게스트 P3 슬롯 (3인·4인 방) -->
                 <article id="slot-guest2" class="player-card is-guest2 is-empty" hidden>
                   <div id="guest2-emote-slot" class="emote-float-slot" aria-live="polite"></div>
                   <div class="player-role-line">
@@ -296,6 +356,20 @@
                   <div class="player-avatar is-guest2" id="guest2-avatar">?</div>
                   <h2 id="guest2-name" class="player-name">3번째 친구 대기 중</h2>
                   <p id="guest2-ready-state" class="ready-state">방 코드를 공유해 주세요</p>
+                </article>
+
+                <div id="vs-divider-3" class="versus-divider" aria-hidden="true" hidden>VS</div>
+
+                <!-- 게스트 P4 슬롯 (4인 방 전용) -->
+                <article id="slot-guest3" class="player-card is-guest3 is-empty" hidden>
+                  <div id="guest3-emote-slot" class="emote-float-slot" aria-live="polite"></div>
+                  <div class="player-role-line">
+                    <span class="role-label">게스트 · P4</span>
+                    <span id="guest3-presence-text" class="presence-text">대기 중</span>
+                  </div>
+                  <div class="player-avatar is-guest3" id="guest3-avatar">?</div>
+                  <h2 id="guest3-name" class="player-name">4번째 친구 대기 중</h2>
+                  <p id="guest3-ready-state" class="ready-state">방 코드를 공유해 주세요</p>
                 </article>
               </div>
 
@@ -332,7 +406,7 @@
               </div>
             </div>
 
-            <!-- 우측: 방 설정 (호스트가 선택하면 게스트 화면에도 실시간 반영) -->
+            <!-- 우측: 방 설정 (호스트 선택 즉시 동기화) -->
             <aside class="room-side-column" aria-label="방 게임 설정">
               <div class="side-panel">
                 <div class="side-panel-header">
@@ -403,13 +477,13 @@
           </div>
         </section>
 
-        <!-- 3. 게임 실행 영역 (2단계부터 게임 플러그인이 마운트되는 컨테이너) -->
+        <!-- 3. 게임 실행 영역 -->
         <section id="view-game" class="view" aria-label="게임 화면">
           <div id="game-stage" class="game-stage"></div>
         </section>
       </main>
 
-      <!-- 화면 구석 핑 표시 (방에 입장했을 때만 노출) -->
+      <!-- 화면 구석 핑 표시 -->
       <div id="ping-indicator" class="ping-indicator" hidden aria-live="polite">
         <span class="ping-dot" aria-hidden="true"></span>
         <span id="ping-value" class="ping-value">-- ms</span>

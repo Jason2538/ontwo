@@ -1,13 +1,33 @@
 /**
- * 방 관리 모듈 (2인 및 3인 방 생성, 5자리 코드 발급, 실시간 Presence 정원 검증, 준비 완료, 이모티콘·채팅, 모바일 복구)
+ * 방 관리 모듈 (2인 · 3인 · 4인 통합 방 생성 / 무경합 슬롯 배정 / 실시간 Presence 복구)
+ *
+ * [해결된 핵심 버그]
+ * 1. 3인/4인 방이 2명까지만 들어가지던 버그:
+ *    호스트가 room:join_probe 수신 시 9초간 슬롯 예약(reservedUntil)을 유지하여
+ *    게스트의 Presence track 전파 전 _onPresenceSync가 슬롯을 오프라인으로 덮어쓰는 레이스 제거.
+ *    동일 playerId 재프로브는 멱등하게 기존 슬롯을 반환하며, 충돌 시 호스트가 role_reassign 자동 복구.
+ * 2. 2인 방이 3인으로 잘못 인식되던 버그:
+ *    기존 `hostP.maxPlayers === 3 || dbRecord?.max_players === 3` 로직 제거.
+ *    항상 실시간 호스트의 maxPlayers(2|3|4)를 단일 진실 공급원(Single Source of Truth)으로 사용.
  */
 import { CONFIG } from '../config.js';
-import { network } from './network.js';
+import { network, normalizeMaxPlayers } from './network.js';
+
+export const ALL_ROLES = ['host', 'guest', 'guest2', 'guest3'];
+
+export function getRolesForMaxPlayers(maxPlayers) {
+  return ALL_ROLES.slice(0, normalizeMaxPlayers(maxPlayers));
+}
+
+export function getRoleDisplayIndex(role) {
+  const idx = ALL_ROLES.indexOf(role);
+  return idx >= 0 ? `P${idx + 1}` : 'P?';
+}
 
 export function generateRoomCode() {
   const chars = CONFIG.ROOM_CODE_CHARS;
   const array = new Uint8Array(CONFIG.ROOM_CODE_LENGTH);
-  if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+  if (typeof window !== 'undefined' && window.crypto && typeof window.crypto.getRandomValues === 'function') {
     window.crypto.getRandomValues(array);
   } else {
     for (let i = 0; i < array.length; i += 1) {
@@ -21,8 +41,19 @@ export function generateRoomCode() {
   return code;
 }
 
-const DEFAULT_2P_ALLROUNDER = ['omok', 'pong', 'reaction', 'rps'];
-const DEFAULT_3P_ALLROUNDER = ['p3_sumo', 'p3_whack', 'p3_reaction', 'p3_oddman'];
+const DEFAULT_GAME_BY_CAP = {
+  2: 'omok',
+  3: 'p3_sumo',
+  4: 'p4_sumo',
+};
+
+const DEFAULT_ALLROUNDER_BY_CAP = {
+  2: ['omok', 'airhockey', 'reaction', 'rps'],
+  3: ['p3_sumo', 'p3_whack', 'p3_reaction', 'p3_oddman'],
+  4: ['p4_sumo', 'p4_whack', 'p4_reaction', 'p4_minority'],
+};
+
+const SLOT_RESERVATION_MS = 9000;
 
 class RoomManager {
   constructor() {
@@ -47,17 +78,18 @@ class RoomManager {
   _initialState() {
     return {
       code: null,
-      maxPlayers: 2, // 2 | 3
-      myRole: null, // 'host' | 'guest' | 'guest2'
+      maxPlayers: 2, // 2 | 3 | 4
+      myRole: null, // 'host' | 'guest' | 'guest2' | 'guest3'
       myName: '',
       myReady: false,
-      gameId: 'omok',
+      gameId: DEFAULT_GAME_BY_CAP[2],
       mode: 'single',
       omokTimeoutRule: 'random',
-      allrounderGames: [...DEFAULT_2P_ALLROUNDER],
-      host: null, // { playerId, name, ready, online }
-      guest: null, // { playerId, name, ready, online }
-      guest2: null, // { playerId, name, ready, online } (3인 방 전용)
+      allrounderGames: [...DEFAULT_ALLROUNDER_BY_CAP[2]],
+      host: null, // { playerId, name, ready, online, reservedUntil? }
+      guest: null,
+      guest2: null,
+      guest3: null,
       opponentDisconnectSeconds: null,
     };
   }
@@ -79,17 +111,34 @@ class RoomManager {
       host: this.state.host ? { ...this.state.host } : null,
       guest: this.state.guest ? { ...this.state.guest } : null,
       guest2: this.state.guest2 ? { ...this.state.guest2 } : null,
+      guest3: this.state.guest3 ? { ...this.state.guest3 } : null,
     };
   }
 
+  _isSlotActive(slot, now = Date.now()) {
+    if (!slot) return false;
+    if (slot.online) return true;
+    if (slot.reservedUntil && slot.reservedUntil > now) return true;
+    return false;
+  }
+
+  _findRoleByPlayerId(playerId, cap = this.state.maxPlayers) {
+    if (!playerId) return null;
+    const roles = getRolesForMaxPlayers(cap);
+    for (const r of roles) {
+      if (this.state[r]?.playerId === playerId) return r;
+    }
+    return null;
+  }
+
   // --------------------------------------------------------------------------
-  // 방 만들기 (호스트 — 2인 또는 3인 선택)
+  // 방 만들기 (호스트 — 2인 / 3인 / 4인 선택)
   // --------------------------------------------------------------------------
 
   async createRoom(nickname, { gameId = null, mode = 'single', maxPlayers = 2 } = {}) {
-    const cap = maxPlayers === 3 ? 3 : 2;
-    const defaultGame = gameId || (cap === 3 ? 'p3_sumo' : 'omok');
-    const defaultAllrounder = cap === 3 ? [...DEFAULT_3P_ALLROUNDER] : [...DEFAULT_2P_ALLROUNDER];
+    const cap = normalizeMaxPlayers(maxPlayers);
+    const defaultGame = gameId || DEFAULT_GAME_BY_CAP[cap];
+    const defaultAllrounder = [...DEFAULT_ALLROUNDER_BY_CAP[cap]];
 
     let created = null;
     let lastError = null;
@@ -118,6 +167,7 @@ class RoomManager {
     const record = created.record;
     this._clearReconnectTimer();
     this.knownOpponentIds.clear();
+    this.pendingProbe = null;
 
     this.state = {
       ...this._initialState(),
@@ -137,6 +187,7 @@ class RoomManager {
       },
       guest: null,
       guest2: null,
+      guest3: null,
     };
 
     try {
@@ -157,14 +208,14 @@ class RoomManager {
     if (created.warning) {
       this._emit({
         type: 'log',
-        message: 'DB 테이블 없이 실시간 전용 모드로 방을 열었습니다.',
+        message: '실시간 채널 전용 모드로 방을 열었습니다.',
       });
     }
     return this.getState();
   }
 
   // --------------------------------------------------------------------------
-  // 방 코드로 입장 (게스트 P2 또는 P3) — 실시간 Presence + 프로브 기반 정원 검증
+  // 방 코드로 입장 (게스트 P2 / P3 / P4) — 호스트 권위 슬롯 배정 + Presence 폴백
   // --------------------------------------------------------------------------
 
   async joinRoom(rawCode, nickname) {
@@ -180,12 +231,13 @@ class RoomManager {
       throw new Error('이미 종료된 방입니다. 새 방 코드를 받아 주세요.');
     }
 
-    // 1) 먼저 관찰자(trackImmediately: false)로 채널에 접속해 실제 접속자와 호스트 확인
+    // 1) 관찰자(trackImmediately: false)로 채널에 접속해 호스트의 실시간 maxPlayers와 빈 슬롯 배정 수신
     await network.connectRoomChannel({
       code,
-      role: 'guest',
+      role: 'observer',
       name: nickname,
       ready: false,
+      maxPlayers: 2,
       trackImmediately: false,
     });
 
@@ -196,13 +248,24 @@ class RoomManager {
       throw new Error(probeResult.message);
     }
 
+    const maxPlayers = normalizeMaxPlayers(probeResult.maxPlayers);
     const role = probeResult.role || 'guest';
-    const maxPlayers = probeResult.maxPlayers === 3 ? 3 : 2;
     this._clearReconnectTimer();
     this.knownOpponentIds.clear();
 
-    const defaultGame = maxPlayers === 3 ? 'p3_sumo' : 'omok';
-    const defaultAr = maxPlayers === 3 ? [...DEFAULT_3P_ALLROUNDER] : [...DEFAULT_2P_ALLROUNDER];
+    const defaultGame = DEFAULT_GAME_BY_CAP[maxPlayers];
+    const defaultAr = [...DEFAULT_ALLROUNDER_BY_CAP[maxPlayers]];
+
+    const slots = probeResult.slots || {};
+    const hostSlot =
+      role === 'host'
+        ? { playerId: myId, name: nickname, ready: false, online: true }
+        : slots.host || {
+            playerId: probeResult.hostId || dbRecord?.host_id || 'host',
+            name: probeResult.hostName || dbRecord?.host_name || '호스트',
+            ready: Boolean(probeResult.hostReady),
+            online: Boolean(probeResult.hostOnline),
+          };
 
     this.state = {
       ...this._initialState(),
@@ -217,36 +280,33 @@ class RoomManager {
       allrounderGames: Array.isArray(probeResult.allrounderGames)
         ? [...probeResult.allrounderGames]
         : defaultAr,
-      host:
-        role === 'host'
-          ? { playerId: myId, name: nickname, ready: false, online: true }
-          : {
-              playerId: probeResult.hostId || dbRecord?.host_id || 'host',
-              name: probeResult.hostName || dbRecord?.host_name || '호스트',
-              ready: Boolean(probeResult.hostReady),
-              online: Boolean(probeResult.hostOnline),
-            },
+      host: hostSlot,
       guest:
         role === 'guest'
           ? { playerId: myId, name: nickname, ready: false, online: true }
-          : probeResult.guestInfo || null,
+          : slots.guest || probeResult.guestInfo || null,
       guest2:
-        role === 'guest2'
-          ? { playerId: myId, name: nickname, ready: false, online: true }
-          : probeResult.guest2Info || null,
+        maxPlayers >= 3
+          ? role === 'guest2'
+            ? { playerId: myId, name: nickname, ready: false, online: true }
+            : slots.guest2 || probeResult.guest2Info || null
+          : null,
+      guest3:
+        maxPlayers >= 4
+          ? role === 'guest3'
+            ? { playerId: myId, name: nickname, ready: false, online: true }
+            : slots.guest3 || probeResult.guest3Info || null
+          : null,
     };
 
-    if (this.state.host && this.state.host.playerId !== myId) {
-      this.knownOpponentIds.add(this.state.host.playerId);
-    }
-    if (this.state.guest && this.state.guest.playerId !== myId) {
-      this.knownOpponentIds.add(this.state.guest.playerId);
-    }
-    if (this.state.guest2 && this.state.guest2.playerId !== myId) {
-      this.knownOpponentIds.add(this.state.guest2.playerId);
-    }
+    getRolesForMaxPlayers(maxPlayers).forEach((r) => {
+      const slot = this.state[r];
+      if (slot && slot.playerId && slot.playerId !== myId) {
+        this.knownOpponentIds.add(slot.playerId);
+      }
+    });
 
-    // 2) 정원 통과 후 Presence 등록 및 동기화 요청
+    // 2) 배정받은 role과 정확한 maxPlayers로 Presence 등록
     await network.trackSelf({
       role,
       name: nickname,
@@ -258,12 +318,12 @@ class RoomManager {
       await network.updateRoomRecord(code, { guest_id: myId, guest_name: nickname });
     }
     if (role !== 'host') {
-      network.send('room:sync_request', { name: nickname }, { ordered: false });
+      network.send('room:sync_request', { name: nickname, role }, { ordered: false });
     }
 
     this._emit({
       type: 'log',
-      message: `${maxPlayers}인 방 ${code}에 ${role === 'guest2' ? 'P3' : role === 'guest' ? 'P2' : 'P1'}로 입장했습니다.`,
+      message: `${maxPlayers}인 방 ${code}에 ${getRoleDisplayIndex(role)}로 입장했습니다.`,
     });
     return this.getState();
   }
@@ -282,78 +342,87 @@ class RoomManager {
         resolve(result);
       };
 
-      const checkPresenceSnapshot = (participants) => {
+      const buildFallbackFromPresence = (participants) => {
         const hostP = participants.find((p) => p.role === 'host') || null;
-        const guestP = participants.find((p) => p.role === 'guest' && p.playerId !== myId) || null;
-        const guest2P = participants.find((p) => p.role === 'guest2' && p.playerId !== myId) || null;
+        if (!hostP) return null;
 
-        if (!hostP) return false;
+        // 실시간 호스트의 maxPlayers만 신뢰 (stale dbRecord가 덮어쓰는 버그 원천 차단!)
+        const cap = normalizeMaxPlayers(hostP.maxPlayers);
+        const activeRoles = getRolesForMaxPlayers(cap);
+        const slots = {};
 
-        const maxPlayers = hostP.maxPlayers === 3 || dbRecord?.max_players === 3 ? 3 : 2;
+        activeRoles.forEach((r) => {
+          const found = participants.find((p) => p.role === r && p.playerId !== myId);
+          slots[r] = found
+            ? { playerId: found.playerId, name: found.name, ready: Boolean(found.ready), online: true }
+            : null;
+        });
+
         if (hostP.playerId === myId) {
-          finish({
+          return {
             ok: true,
             role: 'host',
-            maxPlayers,
+            maxPlayers: cap,
             hostId: hostP.playerId,
             hostName: hostP.name,
             hostReady: Boolean(hostP.ready),
             hostOnline: true,
-            guestInfo: guestP
-              ? { playerId: guestP.playerId, name: guestP.name, ready: Boolean(guestP.ready), online: true }
-              : null,
-            guest2Info: guest2P
-              ? { playerId: guest2P.playerId, name: guest2P.name, ready: Boolean(guest2P.ready), online: true }
-              : null,
+            slots,
             gameId: dbRecord?.game_id,
             mode: dbRecord?.mode,
-          });
-          return true;
+          };
         }
 
-        // 호스트에게 빈 슬롯(guest vs guest2) 배정을 받기 위해 3인 방은 reply 우선 대기,
-        // 단 이미 만석이면 즉시 차단
-        if (maxPlayers === 2 && guestP) {
-          finish({
+        const freeRole = activeRoles.slice(1).find((r) => !slots[r]) || null;
+        if (!freeRole) {
+          return {
             ok: false,
-            message: '가득 찬 방입니다. (최대 2명까지 입장 가능)',
-          });
-          return true;
-        }
-        if (maxPlayers === 3 && guestP && guest2P) {
-          finish({
-            ok: false,
-            message: '가득 찬 방입니다. (최대 3명까지 입장 가능)',
-          });
-          return true;
+            message: `가득 찬 방입니다. (최대 ${cap}명까지 입장 가능)`,
+          };
         }
 
-        // 2인 방이 비어 있으면 바로 입장 가능
-        if (maxPlayers === 2 && !guestP) {
-          finish({
-            ok: true,
-            role: 'guest',
-            maxPlayers: 2,
-            hostId: hostP.playerId,
-            hostName: hostP.name,
-            hostReady: Boolean(hostP.ready),
-            hostOnline: true,
-            gameId: dbRecord?.game_id,
-            mode: dbRecord?.mode,
-          });
-          return true;
-        }
-
-        return false;
+        return {
+          ok: true,
+          role: freeRole,
+          maxPlayers: cap,
+          hostId: hostP.playerId,
+          hostName: hostP.name,
+          hostReady: Boolean(hostP.ready),
+          hostOnline: true,
+          slots,
+          gameId: dbRecord?.game_id,
+          mode: dbRecord?.mode,
+        };
       };
 
       this.pendingProbe = {
         myId,
-        onPresence: (participants) => checkPresenceSnapshot(participants),
+        onPresence: (participants) => {
+          // Presence만으로 즉시 차단할 수 있는 경우는 '이미 정원이 꽉 찼을 때' 뿐!
+          // 입장 슬롯 배정은 호스트의 room:join_reply를 최우선으로 기다려 2·3·4인 동시 입장 충돌을 방지합니다.
+          const hostP = participants.find((p) => p.role === 'host') || null;
+          if (!hostP) return;
+          if (hostP.playerId === myId) {
+            const res = buildFallbackFromPresence(participants);
+            if (res) finish(res);
+            return;
+          }
+          const cap = normalizeMaxPlayers(hostP.maxPlayers);
+          const guestRoles = getRolesForMaxPlayers(cap).slice(1);
+          const allOccupied = guestRoles.every((r) =>
+            participants.some((p) => p.role === r && p.playerId !== myId)
+          );
+          if (allOccupied) {
+            finish({
+              ok: false,
+              message: `가득 찬 방입니다. (최대 ${cap}명까지 입장 가능)`,
+            });
+          }
+        },
         onReply: (payload) => {
           if (payload?.targetId && payload.targetId !== myId) return;
+          const cap = normalizeMaxPlayers(payload?.maxPlayers);
           if (!payload?.ok) {
-            const cap = payload?.maxPlayers === 3 ? 3 : 2;
             finish({
               ok: false,
               message:
@@ -366,13 +435,22 @@ class RoomManager {
           finish({
             ok: true,
             role: payload.assignedRole || 'guest',
-            maxPlayers: payload.maxPlayers === 3 ? 3 : 2,
+            maxPlayers: cap,
             hostId: payload.hostId,
             hostName: payload.hostName,
             hostReady: Boolean(payload.hostReady),
             hostOnline: true,
-            guestInfo: payload.guestInfo || null,
-            guest2Info: payload.guest2Info || null,
+            slots: {
+              host: {
+                playerId: payload.hostId,
+                name: payload.hostName,
+                ready: Boolean(payload.hostReady),
+                online: true,
+              },
+              guest: payload.guestInfo || null,
+              guest2: payload.guest2Info || null,
+              guest3: payload.guest3Info || null,
+            },
             gameId: payload.gameId,
             mode: payload.mode,
             omokTimeoutRule: payload.omokTimeoutRule,
@@ -380,9 +458,6 @@ class RoomManager {
           });
         },
       };
-
-      const immediate = network.getCurrentPresenceParticipants();
-      if (checkPresenceSnapshot(immediate)) return;
 
       const sendProbe = () => {
         network.send(
@@ -392,45 +467,24 @@ class RoomManager {
         );
       };
       sendProbe();
-      retryTimer = setInterval(sendProbe, 650);
+      retryTimer = setInterval(sendProbe, 450);
 
       const timeoutTimer = setTimeout(() => {
-        // Presence에 호스트가 있지만 reply가 늦은 3인 방 폴백
+        // 호스트 reply가 네트워크 지연으로 누락되었지만 Presence에 호스트가 살아 있는 경우 폴백
         const cur = network.getCurrentPresenceParticipants();
-        const hostP = cur.find((p) => p.role === 'host');
-        if (hostP) {
-          const maxPlayers = hostP.maxPlayers === 3 || dbRecord?.max_players === 3 ? 3 : 2;
-          const guestP = cur.find((p) => p.role === 'guest' && p.playerId !== myId);
-          const guest2P = cur.find((p) => p.role === 'guest2' && p.playerId !== myId);
-          const assignedRole = !guestP ? 'guest' : maxPlayers === 3 && !guest2P ? 'guest2' : null;
-          if (assignedRole) {
-            finish({
-              ok: true,
-              role: assignedRole,
-              maxPlayers,
-              hostId: hostP.playerId,
-              hostName: hostP.name,
-              hostReady: Boolean(hostP.ready),
-              hostOnline: true,
-              guestInfo: guestP
-                ? { playerId: guestP.playerId, name: guestP.name, ready: Boolean(guestP.ready), online: true }
-                : null,
-              guest2Info: guest2P
-                ? { playerId: guest2P.playerId, name: guest2P.name, ready: Boolean(guest2P.ready), online: true }
-                : null,
-              gameId: dbRecord?.game_id,
-              mode: dbRecord?.mode,
-            });
-            return;
-          }
+        const presenceFallback = buildFallbackFromPresence(cur);
+        if (presenceFallback) {
+          finish(presenceFallback);
+          return;
         }
 
         if (dbRecord && dbRecord.status === 'waiting') {
+          const cap = normalizeMaxPlayers(dbRecord.max_players);
           const isHostReturning = dbRecord.host_id === myId;
           finish({
             ok: true,
             role: isHostReturning ? 'host' : 'guest',
-            maxPlayers: dbRecord.max_players === 3 ? 3 : 2,
+            maxPlayers: cap,
             hostId: dbRecord.host_id,
             hostName: dbRecord.host_name,
             hostReady: false,
@@ -445,7 +499,7 @@ class RoomManager {
           finish({
             ok: false,
             message:
-              '방을 찾을 수 없습니다. 현재 로컬 테스트 모드라 다른 기기(친구)와 연결되지 않습니다. js/config.js에 Supabase 키를 설정해 주세요.',
+              '방을 찾을 수 없습니다. 로컬 테스트 모드에서는 같은 브라우저의 다른 탭에서만 연결됩니다.',
           });
           return;
         }
@@ -455,7 +509,7 @@ class RoomManager {
           message:
             '존재하지 않거나 이미 닫힌 방입니다. 친구가 방 화면을 열어둔 상태인지와 5자리 코드를 확인해 주세요.',
         });
-      }, 2800);
+      }, 2600);
     });
   }
 
@@ -464,7 +518,7 @@ class RoomManager {
   // --------------------------------------------------------------------------
 
   async toggleReady() {
-    if (!this.state.code) return;
+    if (!this.state.code || !this.state.myRole) return;
     const nextReady = !this.state.myReady;
     this.state.myReady = nextReady;
 
@@ -473,7 +527,7 @@ class RoomManager {
     }
 
     await network.updatePresence({ ready: nextReady });
-    network.send('room:ready', { ready: nextReady });
+    network.send('room:ready', { ready: nextReady, role: this.state.myRole });
 
     this._emit({
       type: 'ready_changed',
@@ -490,7 +544,7 @@ class RoomManager {
       this.state[this.state.myRole].ready = false;
     }
     await network.updatePresence({ ready: false });
-    network.send('room:ready', { ready: false });
+    network.send('room:ready', { ready: false, role: this.state.myRole });
     this._emit();
   }
 
@@ -515,30 +569,26 @@ class RoomManager {
       mode: this.state.mode,
     });
 
-    this._emit({ type: 'log', message: '방 설정을 변경하여 상대에게 반영했습니다.' });
+    this._emit({ type: 'log', message: '방 설정을 변경하여 참가자들에게 반영했습니다.' });
   }
 
   sendEmote(emoji) {
     if (!this.state.code) return;
-    network.send('room:emote', { emoji, name: this.state.myName }, { ordered: false });
+    network.send('room:emote', { emoji, name: this.state.myName, role: this.state.myRole }, { ordered: false });
     this._emit({ type: 'emote', role: this.state.myRole, emoji, name: this.state.myName });
   }
 
   sendChat(text) {
     const clean = String(text || '').trim().slice(0, 60);
     if (!this.state.code || !clean) return;
-    network.send('room:chat', { text: clean, name: this.state.myName }, { ordered: false });
+    network.send('room:chat', { text: clean, name: this.state.myName, role: this.state.myRole }, { ordered: false });
     this._emit({ type: 'chat', role: this.state.myRole, text: clean, name: this.state.myName });
   }
 
   canStartMatch() {
     if (this.state.myRole !== 'host') return false;
-    if (!this.state.host?.online || !this.state.host?.ready) return false;
-    if (!this.state.guest?.online || !this.state.guest?.ready) return false;
-    if (this.state.maxPlayers === 3) {
-      if (!this.state.guest2?.online || !this.state.guest2?.ready) return false;
-    }
-    return true;
+    const roles = getRolesForMaxPlayers(this.state.maxPlayers);
+    return roles.every((r) => Boolean(this.state[r]?.online && this.state[r]?.ready));
   }
 
   // --------------------------------------------------------------------------
@@ -568,18 +618,30 @@ class RoomManager {
     this._emit({ type: 'left' });
   }
 
-  _buildHostSnapshot() {
+  _cleanSlotForSnapshot(slot) {
+    if (!slot) return null;
     return {
-      maxPlayers: this.state.maxPlayers,
+      playerId: slot.playerId,
+      name: slot.name,
+      ready: Boolean(slot.ready),
+      online: Boolean(slot.online),
+    };
+  }
+
+  _buildHostSnapshot() {
+    const cap = normalizeMaxPlayers(this.state.maxPlayers);
+    return {
+      maxPlayers: cap,
       hostId: network.getPlayerId(),
       hostName: this.state.myName,
       hostReady: this.state.myReady,
-      guestInfo: this.state.guest ? { ...this.state.guest } : null,
-      guest2Info: this.state.guest2 ? { ...this.state.guest2 } : null,
+      guestInfo: this._cleanSlotForSnapshot(this.state.guest),
+      guest2Info: cap >= 3 ? this._cleanSlotForSnapshot(this.state.guest2) : null,
+      guest3Info: cap >= 4 ? this._cleanSlotForSnapshot(this.state.guest3) : null,
       gameId: this.state.gameId,
       mode: this.state.mode,
       omokTimeoutRule: this.state.omokTimeoutRule,
-      allrounderGames: this.state.allrounderGames,
+      allrounderGames: [...this.state.allrounderGames],
     };
   }
 
@@ -588,12 +650,12 @@ class RoomManager {
     if (this.state.myRole === 'host') {
       network.send('room:state_snapshot', this._buildHostSnapshot(), { ordered: false });
     } else {
-      network.send('room:sync_request', { name: this.state.myName }, { ordered: false });
+      network.send('room:sync_request', { name: this.state.myName, role: this.state.myRole }, { ordered: false });
     }
   }
 
   // --------------------------------------------------------------------------
-  // Presence 및 원격 이벤트 수신 처리
+  // Presence 및 원격 이벤트 수신 처리 (2인 · 3인 · 4인 자동 치유)
   // --------------------------------------------------------------------------
 
   _onPresenceSync(participants) {
@@ -605,47 +667,83 @@ class RoomManager {
     if (!this.state.code) return;
 
     const myId = network.getPlayerId();
-    const hostP = participants.find((p) => p.role === 'host') || null;
-    const guestP = participants.find((p) => p.role === 'guest') || null;
-    const guest2P = participants.find((p) => p.role === 'guest2') || null;
+    const cap = normalizeMaxPlayers(this.state.maxPlayers);
+    const activeRoles = getRolesForMaxPlayers(cap);
+    const now = Date.now();
 
-    const prevHostOnline = Boolean(this.state.host?.online);
-    const prevGuestOnline = Boolean(this.state.guest?.online);
-    const prevGuest2Online = Boolean(this.state.guest2?.online);
-
-    const updateSlot = (slotKey, presence) => {
-      if (presence) {
-        this.state[slotKey] = {
-          playerId: presence.playerId,
-          name: presence.name,
-          ready: presence.playerId === myId ? this.state.myReady : Boolean(presence.ready),
-          online: true,
-        };
-      } else if (this.state[slotKey] && this.state.myRole !== slotKey) {
-        this.state[slotKey].online = false;
+    // 역할별 Presence 그룹핑 (중복 역할 충돌 감지 포함)
+    const byRole = { host: [], guest: [], guest2: [], guest3: [] };
+    participants.forEach((p) => {
+      if (p && byRole[p.role]) {
+        byRole[p.role].push(p);
       }
-    };
+    });
 
-    updateSlot('host', hostP);
-    updateSlot('guest', guestP);
-    if (this.state.maxPlayers === 3) {
-      updateSlot('guest2', guest2P);
+    // 호스트: 동일 슬롯(예: guest)에 2명이 동시에 들어온 예외 상황 자동 재배정
+    if (this.state.myRole === 'host') {
+      for (const r of activeRoles.slice(1)) {
+        if (byRole[r].length > 1) {
+          byRole[r].sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
+          const extraList = byRole[r].slice(1);
+          byRole[r] = [byRole[r][0]];
+          extraList.forEach((extra) => {
+            const freeSlot = activeRoles
+              .slice(1)
+              .find((cand) => byRole[cand].length === 0 && !this._isSlotActive(this.state[cand], now));
+            if (freeSlot) {
+              byRole[freeSlot].push({ ...extra, role: freeSlot });
+              this.state[freeSlot] = {
+                playerId: extra.playerId,
+                name: extra.name,
+                ready: Boolean(extra.ready),
+                online: true,
+                reservedUntil: now + SLOT_RESERVATION_MS,
+              };
+              network.send(
+                'room:role_reassign',
+                { targetId: extra.playerId, newRole: freeSlot, ...this._buildHostSnapshot() },
+                { ordered: false }
+              );
+            }
+          });
+        }
+      }
     }
 
-    // 새 입장 감지
+    const prevOnline = {};
+    activeRoles.forEach((r) => {
+      prevOnline[r] = Boolean(this.state[r]?.online);
+    });
+
     const newlyJoined = [];
-    if (!prevGuestOnline && guestP && guestP.playerId !== myId) {
-      this.knownOpponentIds.add(guestP.playerId);
-      newlyJoined.push(guestP.name);
-    }
-    if (this.state.maxPlayers === 3 && !prevGuest2Online && guest2P && guest2P.playerId !== myId) {
-      this.knownOpponentIds.add(guest2P.playerId);
-      newlyJoined.push(guest2P.name);
-    }
-    if (!prevHostOnline && hostP && hostP.playerId !== myId) {
-      this.knownOpponentIds.add(hostP.playerId);
-      newlyJoined.push(`호스트 ${hostP.name}`);
-    }
+    const lostRoles = [];
+
+    activeRoles.forEach((r) => {
+      const p = byRole[r][0] || null;
+      if (p) {
+        const isMe = p.playerId === myId;
+        this.state[r] = {
+          playerId: p.playerId,
+          name: p.name,
+          ready: isMe ? this.state.myReady : Boolean(p.ready),
+          online: true,
+          reservedUntil: 0,
+        };
+        if (!prevOnline[r] && !isMe) {
+          this.knownOpponentIds.add(p.playerId);
+          newlyJoined.push(r === 'host' ? `호스트 ${p.name}` : p.name);
+        }
+      } else if (this.state[r] && this.state.myRole !== r) {
+        // 예약 유예 시간 내(reservedUntil)에는 오프라인으로 덮어쓰지 않음! (3인/4인 입장 레이스 완전 차단)
+        if (this.state[r].reservedUntil && this.state[r].reservedUntil > now) {
+          return;
+        }
+        this.state[r].online = false;
+        if (prevOnline[r]) {
+          lostRoles.push(r);
+        }
+      }
+    });
 
     if (newlyJoined.length > 0) {
       this._clearReconnectTimer();
@@ -659,20 +757,13 @@ class RoomManager {
       return;
     }
 
-    // 이탈 감지
-    const hostLost = this.state.myRole !== 'host' && prevHostOnline && !hostP;
-    const guestLost = this.state.myRole === 'host' && prevGuestOnline && !guestP && this.state.guest;
-    const guest2Lost =
-      this.state.myRole === 'host' &&
-      this.state.maxPlayers === 3 &&
-      prevGuest2Online &&
-      !guest2P &&
-      this.state.guest2;
-
-    if (hostLost) {
-      this._startOpponentDisconnectTimer('호스트');
-    } else if (guestLost || guest2Lost) {
-      this._startOpponentDisconnectTimer(guestLost ? 'P2' : 'P3');
+    if (lostRoles.length > 0) {
+      if (this.state.myRole !== 'host' && lostRoles.includes('host')) {
+        this._startOpponentDisconnectTimer('호스트');
+      } else if (this.state.myRole === 'host') {
+        const lostLabels = lostRoles.map((r) => getRoleDisplayIndex(r)).join(', ');
+        this._startOpponentDisconnectTimer(lostLabels);
+      }
     }
 
     this._emit();
@@ -680,6 +771,7 @@ class RoomManager {
 
   _onRemoteEvent(envelope) {
     const { type, role, payload } = envelope;
+    const myId = network.getPlayerId();
 
     if (type === 'room:join_reply') {
       if (this.pendingProbe) {
@@ -688,31 +780,65 @@ class RoomManager {
       return;
     }
 
-    // 호스트가 신규 입장 프로브를 받으면 빈 슬롯(guest / guest2) 배정
+    // 호스트가 동시 입장 충돌 시 게스트 역할을 자동 재배정
+    if (type === 'room:role_reassign') {
+      if (this.state.code && payload?.targetId === myId && payload?.newRole) {
+        const prevRole = this.state.myRole;
+        const newRole = payload.newRole;
+        this.state.myRole = newRole;
+        if (prevRole && prevRole !== newRole && this.state[prevRole]?.playerId === myId) {
+          this.state[prevRole] = null;
+        }
+        this.state[newRole] = {
+          playerId: myId,
+          name: this.state.myName,
+          ready: this.state.myReady,
+          online: true,
+        };
+        network.trackSelf({
+          role: newRole,
+          name: this.state.myName,
+          ready: this.state.myReady,
+          maxPlayers: this.state.maxPlayers,
+        });
+        this._emit({
+          type: 'log',
+          message: `참가자 슬롯이 ${getRoleDisplayIndex(newRole)}로 자동 정렬되었습니다.`,
+        });
+      }
+      return;
+    }
+
+    // 호스트가 신규 입장 프로브를 받으면 2/3/4인 정원 내 빈 슬롯을 무경합 배정
     if (type === 'room:join_probe') {
       if (this.state.code && this.state.myRole === 'host') {
         const requesterId = payload?.requesterId;
-        const guestOccupied = Boolean(
-          this.state.guest?.online && this.state.guest.playerId !== requesterId
-        );
-        const guest2Occupied = Boolean(
-          this.state.guest2?.online && this.state.guest2.playerId !== requesterId
-        );
+        const cap = normalizeMaxPlayers(this.state.maxPlayers);
+        const guestRoles = getRolesForMaxPlayers(cap).slice(1);
+        const now = Date.now();
 
-        let assignedRole = null;
-        if (!guestOccupied) {
-          assignedRole = 'guest';
-        } else if (this.state.maxPlayers === 3 && !guest2Occupied) {
-          assignedRole = 'guest2';
+        // 1) 이미 이 requesterId에게 배정된 슬롯이 있으면 멱등하게 재반환
+        let assignedRole = this._findRoleByPlayerId(requesterId, cap);
+        if (assignedRole === 'host') assignedRole = null;
+
+        // 2) 아니면 현재 비어 있는 첫 번째 슬롯 탐색
+        if (!assignedRole) {
+          assignedRole =
+            guestRoles.find((r) => !this._isSlotActive(this.state[r], now)) || null;
         }
 
-        // 동시 입장 레이스 방지를 위해 배정 직후 예약 기록
+        // 3) 동시 입장 레이스 방지를 위해 9초간 슬롯 예약 유지
         if (assignedRole && requesterId) {
+          const prevReady =
+            this.state[assignedRole]?.playerId === requesterId
+              ? Boolean(this.state[assignedRole].ready)
+              : false;
           this.state[assignedRole] = {
             playerId: requesterId,
-            name: payload?.name || (assignedRole === 'guest2' ? 'P3' : 'P2'),
-            ready: false,
+            name: payload?.name || getRoleDisplayIndex(assignedRole),
+            ready: prevReady,
             online: true,
+            reservedUntil: now + SLOT_RESERVATION_MS,
           };
         }
 
@@ -727,6 +853,10 @@ class RoomManager {
           },
           { ordered: false }
         );
+
+        if (assignedRole) {
+          this._emit();
+        }
       }
       return;
     }
@@ -735,11 +865,12 @@ class RoomManager {
 
     switch (type) {
       case 'room:ready': {
+        const actorRole = payload?.role || role;
         const ready = Boolean(payload?.ready);
-        if (this.state[role]) {
-          this.state[role].ready = ready;
+        if (actorRole && this.state[actorRole]) {
+          this.state[actorRole].ready = ready;
         }
-        const actor = this.state[role]?.name || '상대방';
+        const actor = this.state[actorRole]?.name || '상대방';
         this._emit({
           type: 'ready_changed',
           isSelf: false,
@@ -751,8 +882,8 @@ class RoomManager {
 
       case 'room:settings': {
         if (role !== 'host') return;
-        if (payload?.maxPlayers === 2 || payload?.maxPlayers === 3) {
-          this.state.maxPlayers = payload.maxPlayers;
+        if (payload?.maxPlayers) {
+          this.state.maxPlayers = normalizeMaxPlayers(payload.maxPlayers);
         }
         if (payload?.gameId) this.state.gameId = payload.gameId;
         if (payload?.mode) this.state.mode = payload.mode;
@@ -769,9 +900,8 @@ class RoomManager {
 
       case 'room:state_snapshot': {
         if (role !== 'host' || this.state.myRole === 'host') return;
-        if (payload?.maxPlayers === 2 || payload?.maxPlayers === 3) {
-          this.state.maxPlayers = payload.maxPlayers;
-        }
+        const cap = normalizeMaxPlayers(payload?.maxPlayers ?? this.state.maxPlayers);
+        this.state.maxPlayers = cap;
         if (payload?.gameId) this.state.gameId = payload.gameId;
         if (payload?.mode) this.state.mode = payload.mode;
         if (payload?.omokTimeoutRule) this.state.omokTimeoutRule = payload.omokTimeoutRule;
@@ -787,11 +917,18 @@ class RoomManager {
           };
           this._clearReconnectTimer();
         }
-        if (payload?.guestInfo && this.state.myRole !== 'guest') {
-          this.state.guest = { ...payload.guestInfo };
+        if (this.state.myRole !== 'guest') {
+          this.state.guest = payload?.guestInfo ? { ...payload.guestInfo } : null;
         }
-        if (payload?.guest2Info && this.state.myRole !== 'guest2') {
-          this.state.guest2 = { ...payload.guest2Info };
+        if (cap >= 3 && this.state.myRole !== 'guest2') {
+          this.state.guest2 = payload?.guest2Info ? { ...payload.guest2Info } : null;
+        } else if (cap < 3) {
+          this.state.guest2 = null;
+        }
+        if (cap >= 4 && this.state.myRole !== 'guest3') {
+          this.state.guest3 = payload?.guest3Info ? { ...payload.guest3Info } : null;
+        } else if (cap < 4) {
+          this.state.guest3 = null;
         }
         this._emit();
         break;
@@ -808,7 +945,7 @@ class RoomManager {
         if (payload?.emoji) {
           this._emit({
             type: 'emote',
-            role,
+            role: payload.role || role,
             emoji: payload.emoji,
             name: payload.name || '플레이어',
           });
@@ -820,7 +957,7 @@ class RoomManager {
         if (payload?.text) {
           this._emit({
             type: 'chat',
-            role,
+            role: payload.role || role,
             text: String(payload.text).slice(0, 60),
             name: payload.name || '플레이어',
           });
@@ -830,7 +967,7 @@ class RoomManager {
 
       case 'room:guest_left': {
         const leftRole = payload?.role || role;
-        if (leftRole === 'guest' || leftRole === 'guest2') {
+        if (leftRole === 'guest' || leftRole === 'guest2' || leftRole === 'guest3') {
           this._clearReconnectTimer();
           this.state[leftRole] = null;
           this._emit({
@@ -874,13 +1011,14 @@ class RoomManager {
       if (remaining <= 0) {
         this._clearReconnectTimer();
         if (this.state.myRole === 'host') {
-          if (this.state.guest && !this.state.guest.online) {
-            this.state.guest = null;
-            network.updateRoomRecord(this.state.code, { guest_id: null, guest_name: null });
-          }
-          if (this.state.guest2 && !this.state.guest2.online) {
-            this.state.guest2 = null;
-          }
+          ['guest', 'guest2', 'guest3'].forEach((r) => {
+            if (this.state[r] && !this.state[r].online) {
+              this.state[r] = null;
+              if (r === 'guest') {
+                network.updateRoomRecord(this.state.code, { guest_id: null, guest_name: null });
+              }
+            }
+          });
           this._emit({
             type: 'opponent_timeout',
             message: '연결이 끊긴 플레이어가 30초 안에 돌아오지 않아 빈 자리로 초기화되었습니다.',

@@ -1,9 +1,9 @@
 /**
- * DUEL ARENA 메인 진입점 (41종 미니게임: 2인 21종 + 3인 전용 20종, 빠른 매칭, 종합 대결, 이모티콘·채팅)
+ * DUEL ARENA 메인 진입점 (91종 미니게임: 2인 31종 · 3인 30종 · 4인 30종, 빠른 매칭, 종합 대결, 이모티콘·채팅)
  */
 import { matchController } from './core/match.js';
-import { network } from './core/network.js';
-import { roomManager } from './core/room.js';
+import { network, normalizeMaxPlayers } from './core/network.js';
+import { getRolesForMaxPlayers, roomManager } from './core/room.js';
 import {
   buildInviteUrl,
   getRoomCodeFromUrl,
@@ -21,11 +21,12 @@ import {
   updatePingIndicator,
 } from './core/ui.js';
 import './games/index.js';
-import { getGameById, getGames } from './games/registry.js';
+import { getGameById, getGameCounts, getGames } from './games/registry.js';
 
 const NICKNAME_STORAGE_KEY = 'duel_arena_nickname';
-const RANDOM_ADJECTIVES = ['번개', '네온', '질풍', '전설의', '무적', '반짝', '쾌속', '은하'];
+const RANDOM_ADJECTIVES = ['번개', '스튜디오', '질풍', '전설의', '무적', '반짝', '쾌속', '은하'];
 const RANDOM_NOUNS = ['여우', '호랑이', '오목왕', '펭귄', '로봇', '매', '기사', '냥이'];
+const DEFAULT_GAME_BY_CAP = { 2: 'omok', 3: 'p3_sumo', 4: 'p4_hockey' };
 
 // DOM 참조
 const dom = {
@@ -36,11 +37,16 @@ const dom = {
   soundLabel: document.getElementById('sound-label'),
   connectionNotice: document.getElementById('connection-notice'),
 
+  summaryTotalCount: document.getElementById('summary-total-count'),
+  summarySplitLabel: document.getElementById('summary-split-label'),
+  catalogHeading: document.getElementById('catalog-heading'),
+
   inputNickname: document.getElementById('input-nickname'),
   btnRandomNick: document.getElementById('btn-random-nick'),
   createModeBtns: [
     document.getElementById('create-mode-2p'),
     document.getElementById('create-mode-3p'),
+    document.getElementById('create-mode-4p'),
   ].filter(Boolean),
   btnCreateRoom: document.getElementById('btn-create-room'),
   formJoinRoom: document.getElementById('form-join-room'),
@@ -49,6 +55,7 @@ const dom = {
   btnQuickMatch: document.getElementById('btn-quick-match'),
 
   catalogPlayerBtns: Array.from(document.querySelectorAll('[data-catalog-players]')),
+  inputCatalogSearch: document.getElementById('input-catalog-search'),
   filterBtns: Array.from(document.querySelectorAll('.filter-btn')),
 
   // 방 화면 요소
@@ -66,6 +73,7 @@ const dom = {
   hostName: document.getElementById('host-name'),
   hostReadyState: document.getElementById('host-ready-state'),
 
+  vsDivider1: document.getElementById('vs-divider-1'),
   slotGuest: document.getElementById('slot-guest'),
   guestEmoteSlot: document.getElementById('guest-emote-slot'),
   guestPresenceText: document.getElementById('guest-presence-text'),
@@ -80,6 +88,14 @@ const dom = {
   guest2Avatar: document.getElementById('guest2-avatar'),
   guest2Name: document.getElementById('guest2-name'),
   guest2ReadyState: document.getElementById('guest2-ready-state'),
+
+  vsDivider3: document.getElementById('vs-divider-3'),
+  slotGuest3: document.getElementById('slot-guest3'),
+  guest3EmoteSlot: document.getElementById('guest3-emote-slot'),
+  guest3PresenceText: document.getElementById('guest3-presence-text'),
+  guest3Avatar: document.getElementById('guest3-avatar'),
+  guest3Name: document.getElementById('guest3-name'),
+  guest3ReadyState: document.getElementById('guest3-ready-state'),
 
   roomStatusTitle: document.getElementById('room-heading'),
   roomStatusDesc: document.getElementById('room-status-desc'),
@@ -107,6 +123,7 @@ const dom = {
 let selectedCreatePlayers = 2;
 let activeCatalogPlayers = 2;
 let activeFilter = 'all';
+let catalogQuery = '';
 let lastSelectGameCap = null;
 let isBusy = false;
 let lastEmoteSentAt = 0;
@@ -117,6 +134,7 @@ let lastEmoteSentAt = 0;
 
 function init() {
   initSoundUI();
+  initGameCountsUI();
   initConnectionNotice();
   initNickname();
   updateCreateModeUI();
@@ -124,6 +142,29 @@ function init() {
   populateGameSelect(2);
   bindEvents();
   handleInviteQueryParam();
+}
+
+function initGameCountsUI() {
+  const counts = getGameCounts();
+  if (dom.summaryTotalCount) dom.summaryTotalCount.textContent = `${counts.total}종`;
+  if (dom.summarySplitLabel) {
+    dom.summarySplitLabel.textContent = `2인 ${counts.p2} · 3인 ${counts.p3} · 4인 ${counts.p4}`;
+  }
+  if (dom.catalogHeading) {
+    dom.catalogHeading.textContent = `아레나 게임 라인업 (총 ${counts.total}종)`;
+  }
+
+  const createLabels = { 2: `2인 · ${counts.p2}종`, 3: `3인 · ${counts.p3}종`, 4: `4인 · ${counts.p4}종` };
+  dom.createModeBtns.forEach((btn) => {
+    const cap = normalizeMaxPlayers(btn.dataset.players);
+    btn.textContent = createLabels[cap];
+  });
+
+  const catLabels = { 2: `2인 (${counts.p2})`, 3: `3인 (${counts.p3})`, 4: `4인 (${counts.p4})` };
+  dom.catalogPlayerBtns.forEach((btn) => {
+    const cap = normalizeMaxPlayers(btn.dataset.catalogPlayers);
+    btn.textContent = catLabels[cap];
+  });
 }
 
 function initSoundUI() {
@@ -151,7 +192,7 @@ function initConnectionNotice() {
     textWrap.append(
       titleStrong,
       document.createTextNode(
-        ' · 현재 js/config.js에 Supabase 주소와 anon 키가 비어 있어 같은 브라우저 탭끼리만 연결됩니다. GitHub Pages에서 친구들과 붙으려면 js/config.js를 수정해 다시 올려주세요.'
+        ' · 현재 js/config.js에 Supabase 주소와 anon 키가 비어 있어 같은 브라우저 탭끼리만 연결됩니다.'
       )
     );
   } else {
@@ -187,7 +228,7 @@ async function runConnectionDiagnostics() {
     row.style.padding = '10px 12px';
     row.style.borderRadius = '10px';
     row.style.background = 'var(--bg-input)';
-    row.style.border = `1px solid ${item.ok ? 'rgba(52, 211, 153, 0.4)' : 'rgba(251, 113, 133, 0.45)'}`;
+    row.style.border = `1px solid ${item.ok ? 'rgba(48, 179, 87, 0.35)' : 'rgba(255, 59, 48, 0.4)'}`;
 
     const head = document.createElement('div');
     head.style.fontWeight = '700';
@@ -237,17 +278,18 @@ function getValidatedNickname() {
 
 function updateCreateModeUI() {
   dom.createModeBtns.forEach((btn) => {
-    const cap = Number(btn.dataset.players) === 3 ? 3 : 2;
+    const cap = normalizeMaxPlayers(btn.dataset.players);
     btn.classList.toggle('is-active', cap === selectedCreatePlayers);
   });
   if (!isBusy) {
-    dom.btnCreateRoom.textContent =
-      selectedCreatePlayers === 3 ? '3인 새 방 만들기' : '2인 새 방 만들기';
+    dom.btnCreateRoom.textContent = `${selectedCreatePlayers}인 새 방 만들기`;
   }
-  dom.btnQuickMatch.textContent =
-    selectedCreatePlayers === 3
-      ? '⚡ 빠른 매칭 (3인 1:1:1 대기열)'
-      : '⚡ 빠른 매칭 (2인 1:1 대기열)';
+  const qLabels = {
+    2: '빠른 매칭 (2인 1:1 대기열)',
+    3: '빠른 매칭 (3인 1:1:1 대기열)',
+    4: '빠른 매칭 (4인 1:1:1:1 대기열)',
+  };
+  dom.btnQuickMatch.textContent = qLabels[selectedCreatePlayers];
 }
 
 function initCatalog() {
@@ -273,10 +315,10 @@ function updateFilterCounts(players) {
 
 function renderCatalogForFilter(filter, players = activeCatalogPlayers) {
   activeFilter = filter;
-  activeCatalogPlayers = players === 3 ? 3 : 2;
+  activeCatalogPlayers = normalizeMaxPlayers(players);
 
   dom.catalogPlayerBtns.forEach((btn) => {
-    const match = Number(btn.dataset.catalogPlayers) === activeCatalogPlayers;
+    const match = normalizeMaxPlayers(btn.dataset.catalogPlayers) === activeCatalogPlayers;
     btn.classList.toggle('is-active', match);
     btn.setAttribute('aria-selected', String(match));
   });
@@ -289,9 +331,20 @@ function renderCatalogForFilter(filter, players = activeCatalogPlayers) {
     btn.setAttribute('aria-selected', String(isMatch));
   });
 
-  renderGameCatalog(getGames(filter, activeCatalogPlayers), (game) => {
+  let games = getGames(filter, activeCatalogPlayers);
+  const q = catalogQuery.trim().toLowerCase();
+  if (q) {
+    games = games.filter(
+      (g) =>
+        g.name.toLowerCase().includes(q) ||
+        g.description.toLowerCase().includes(q) ||
+        g.categoryLabel.toLowerCase().includes(q)
+    );
+  }
+
+  renderGameCatalog(games, (game) => {
     sound.playClick();
-    const gameCap = game.players === 3 ? 3 : 2;
+    const gameCap = normalizeMaxPlayers(game.players);
     const meta = document.createElement('div');
     meta.className = 'modal-meta-line';
     meta.textContent = `${gameCap}인 전용 · ${game.categoryLabel} · 예상 ${game.duration}`;
@@ -319,10 +372,20 @@ function renderCatalogForFilter(filter, players = activeCatalogPlayers) {
       ],
     });
   });
+
+  if (games.length === 0) {
+    const grid = document.getElementById('game-grid');
+    if (grid) {
+      const empty = document.createElement('div');
+      empty.className = 'catalog-empty-state';
+      empty.textContent = `"${catalogQuery}"와 일치하는 ${activeCatalogPlayers}인 게임이 없습니다.`;
+      grid.appendChild(empty);
+    }
+  }
 }
 
 function populateGameSelect(maxPlayers = 2) {
-  const cap = maxPlayers === 3 ? 3 : 2;
+  const cap = normalizeMaxPlayers(maxPlayers);
   if (lastSelectGameCap === cap) return;
   lastSelectGameCap = cap;
 
@@ -389,25 +452,32 @@ function bindEvents() {
     dom.inputNickname.value = generateRandomNickname();
   });
 
-  // 로비 2인 / 3인 모드 전환
+  // 로비 2인 / 3인 / 4인 모드 전환
   dom.createModeBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
       sound.playClick();
-      selectedCreatePlayers = Number(btn.dataset.players) === 3 ? 3 : 2;
+      selectedCreatePlayers = normalizeMaxPlayers(btn.dataset.players);
       updateCreateModeUI();
-      // 카탈로그 탭도 같이 맞춰주면 직관적
       renderCatalogForFilter('all', selectedCreatePlayers);
     });
   });
 
-  // 카탈로그 2인 / 3인 탭 전환
+  // 카탈로그 2인 / 3인 / 4인 탭 전환
   dom.catalogPlayerBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
       sound.playClick();
-      const cap = Number(btn.dataset.catalogPlayers) === 3 ? 3 : 2;
+      const cap = normalizeMaxPlayers(btn.dataset.catalogPlayers);
       renderCatalogForFilter('all', cap);
     });
   });
+
+  // 카탈로그 검색
+  if (dom.inputCatalogSearch) {
+    dom.inputCatalogSearch.addEventListener('input', () => {
+      catalogQuery = dom.inputCatalogSearch.value;
+      renderCatalogForFilter(activeFilter, activeCatalogPlayers);
+    });
+  }
 
   dom.inputRoomCode.addEventListener('input', () => {
     dom.inputRoomCode.value = dom.inputRoomCode.value
@@ -416,13 +486,13 @@ function bindEvents() {
       .slice(0, 5);
   });
 
-  // 방 만들기 (선택된 2인/3인 반영)
+  // 방 만들기 (선택된 2인 / 3인 / 4인 반영)
   dom.btnCreateRoom.addEventListener('click', () => {
-    const defaultGame = selectedCreatePlayers === 3 ? 'p3_sumo' : 'omok';
+    const defaultGame = DEFAULT_GAME_BY_CAP[selectedCreatePlayers] || 'omok';
     createRoomWithGame(defaultGame, selectedCreatePlayers);
   });
 
-  // 방 코드로 입장 (2인/3인 방 자동 감지)
+  // 방 코드로 입장 (2·3·4인 방 자동 감지)
   dom.formJoinRoom.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (isBusy) return;
@@ -441,6 +511,7 @@ function bindEvents() {
     setBusy(true, '입장 중...');
     try {
       clearRoomLog();
+      lastSelectGameCap = null;
       const roomState = await roomManager.joinRoom(code, nickname);
       sound.playJoin();
       setRoomCodeInUrl(roomState.code);
@@ -456,13 +527,13 @@ function bindEvents() {
     }
   });
 
-  // 빠른 매칭 (2인 또는 3인 대기열)
+  // 빠른 매칭 (2인 / 3인 / 4인 대기열)
   dom.btnQuickMatch.addEventListener('click', () => {
     if (isBusy) return;
     const nickname = getValidatedNickname();
     if (!nickname) return;
 
-    const targetPlayers = selectedCreatePlayers === 3 ? 3 : 2;
+    const targetPlayers = normalizeMaxPlayers(selectedCreatePlayers);
     sound.playClick();
 
     const statusLine = document.createElement('p');
@@ -473,13 +544,10 @@ function bindEvents() {
     tipLine.style.margin = '0';
     tipLine.style.fontSize = '0.84rem';
     tipLine.style.color = 'var(--text-muted)';
-    tipLine.textContent =
-      targetPlayers === 3
-        ? '테스트 팁: 3개의 기기(또는 브라우저 3개 탭)에서 "3인 대결"을 고르고 빠른 매칭을 누르면 자동 입장됩니다!'
-        : '테스트 팁: 폰과 PC 두 기기(또는 브라우저 두 탭)에서 동시에 빠른 매칭을 누르면 바로 연결됩니다!';
+    tipLine.textContent = `테스트 팁: ${targetPlayers}개의 기기(또는 브라우저 ${targetPlayers}개 탭)에서 "${targetPlayers}인"을 고르고 빠른 매칭을 누르면 바로 자동 입장됩니다.`;
 
     openModal({
-      title: `⚡ ${targetPlayers}인 빠른 매칭 찾는 중...`,
+      title: `${targetPlayers}인 빠른 매칭 찾는 중...`,
       bodyElements: [statusLine, tipLine],
       onClose: () => {
         network.stopQuickMatch();
@@ -508,9 +576,10 @@ function bindEvents() {
         statusLine.textContent = `${names}님과 매칭 완료! ${targetPlayers}인 방을 생성하는 중...`;
         try {
           clearRoomLog();
+          lastSelectGameCap = null;
           const roomState = await roomManager.createRoom(nickname, {
             maxPlayers: targetPlayers,
-            gameId: targetPlayers === 3 ? 'p3_sumo' : 'omok',
+            gameId: DEFAULT_GAME_BY_CAP[targetPlayers] || 'omok',
           });
           notifyCode(roomState.code);
           closeModal({ silent: true });
@@ -530,9 +599,9 @@ function bindEvents() {
       onMatchGuest: async (roomCode, myIdx = 0) => {
         statusLine.textContent = `매칭 성사! 방 ${roomCode}에 자동 입장하는 중...`;
         try {
-          // 3인 동시 입장 충돌 방지를 위해 순번별 미세 지연
           await new Promise((r) => setTimeout(r, 380 + myIdx * 420));
           clearRoomLog();
+          lastSelectGameCap = null;
           let roomState;
           try {
             roomState = await roomManager.joinRoom(roomCode, nickname);
@@ -615,6 +684,7 @@ function bindEvents() {
     },
     onLeaveRoom: async () => {
       sound.stopBgm();
+      lastSelectGameCap = null;
       await roomManager.leaveRoom({ notifyRemote: true });
       showToast('방에서 나왔습니다.');
     },
@@ -677,7 +747,7 @@ function bindEvents() {
     sound.playClick();
   });
 
-  // 종합 대결 랜덤 3 / 5 / 7개 빠른 선택 (호스트 — 현재 방 인원용 게임 풀에서 선택)
+  // 종합 대결 랜덤 3 / 5 / 7개 빠른 선택
   dom.arRandomBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
       const state = roomManager.getState();
@@ -749,6 +819,7 @@ function bindEvents() {
       sound.stopBgm();
       matchController.destroy();
       sound.playError();
+      lastSelectGameCap = null;
       roomManager.leaveRoom({ notifyRemote: false }).then(() => {
         setRoomCodeInUrl(null);
         updatePingIndicator(false);
@@ -764,6 +835,7 @@ function bindEvents() {
     if (event?.type === 'left') {
       sound.stopBgm();
       matchController.destroy();
+      lastSelectGameCap = null;
       setRoomCodeInUrl(null);
       updatePingIndicator(false);
       showView('home');
@@ -810,14 +882,14 @@ function bindEvents() {
     if (!code) return;
     if (myRole === 'host') {
       network.send('room:host_closed', { reason: '호스트가 브라우저를 닫았습니다.' });
-    } else if (myRole === 'guest' || myRole === 'guest2') {
+    } else if (myRole === 'guest' || myRole === 'guest2' || myRole === 'guest3') {
       network.send('room:guest_left', { name: myName, role: myRole });
     }
   });
 }
 
 // ============================================================================
-// 방 화면 렌더링 (2인 / 3인 자동 전환)
+// 방 화면 렌더링 (2인 / 3인 / 4인 자동 전환)
 // ============================================================================
 
 function renderPlayerSlot({
@@ -856,19 +928,30 @@ function renderPlayerSlot({
 }
 
 function renderRoom(state) {
-  const is3P = state.maxPlayers === 3;
-  populateGameSelect(state.maxPlayers);
+  const cap = normalizeMaxPlayers(state.maxPlayers);
+  const roles = getRolesForMaxPlayers(cap);
+  const is3P = cap === 3;
+  const is4P = cap === 4;
+
+  populateGameSelect(cap);
 
   dom.roomCodeDisplay.textContent = state.code || '-----';
   if (dom.roomCapBadge) {
-    dom.roomCapBadge.textContent = is3P ? '3인 방' : '2인 방';
+    dom.roomCapBadge.textContent = `${cap}인 방`;
     dom.roomCapBadge.classList.toggle('is-3p', is3P);
+    dom.roomCapBadge.classList.toggle('is-4p', is4P);
   }
   dom.transportModeLabel.textContent = network.getModeLabel();
 
-  if (dom.versusBoard) dom.versusBoard.classList.toggle('is-3p', is3P);
+  if (dom.versusBoard) {
+    dom.versusBoard.classList.toggle('is-3p', is3P);
+    dom.versusBoard.classList.toggle('is-4p', is4P);
+  }
+  if (dom.vsDivider1) dom.vsDivider1.hidden = is4P;
   if (dom.vsDivider2) dom.vsDivider2.hidden = !is3P;
-  if (dom.slotGuest2) dom.slotGuest2.hidden = !is3P;
+  if (dom.slotGuest2) dom.slotGuest2.hidden = cap < 3;
+  if (dom.vsDivider3) dom.vsDivider3.hidden = true;
+  if (dom.slotGuest3) dom.slotGuest3.hidden = cap < 4;
 
   renderPlayerSlot({
     slotEl: dom.slotHost,
@@ -894,7 +977,7 @@ function renderRoom(state) {
     emptyTitle: '친구를 기다리는 중',
   });
 
-  if (is3P) {
+  if (cap >= 3) {
     renderPlayerSlot({
       slotEl: dom.slotGuest2,
       avatarEl: dom.guest2Avatar,
@@ -908,21 +991,28 @@ function renderRoom(state) {
     });
   }
 
+  if (cap >= 4) {
+    renderPlayerSlot({
+      slotEl: dom.slotGuest3,
+      avatarEl: dom.guest3Avatar,
+      nameEl: dom.guest3Name,
+      readyEl: dom.guest3ReadyState,
+      presenceEl: dom.guest3PresenceText,
+      player: state.guest3,
+      isSelf: state.myRole === 'guest3',
+      disconnectSeconds: state.opponentDisconnectSeconds,
+      emptyTitle: '4번째 친구 대기 중',
+    });
+  }
+
   // 버튼 및 상태 메시지
   dom.btnToggleReady.textContent = state.myReady ? '준비 취소' : '준비 완료';
   dom.btnToggleReady.className = state.myReady ? 'btn-secondary btn-lg' : 'btn-primary btn-lg';
 
   const isHost = state.myRole === 'host';
-  const onlineCount =
-    (state.host?.online ? 1 : 0) +
-    (state.guest?.online ? 1 : 0) +
-    (is3P && state.guest2?.online ? 1 : 0);
-  const allPresent = onlineCount >= state.maxPlayers;
-  const allReady =
-    allPresent &&
-    Boolean(state.host?.ready) &&
-    Boolean(state.guest?.ready) &&
-    (!is3P || Boolean(state.guest2?.ready));
+  const onlineCount = roles.reduce((acc, r) => acc + (state[r]?.online ? 1 : 0), 0);
+  const allPresent = onlineCount >= cap;
+  const allReady = allPresent && roles.every((r) => Boolean(state[r]?.ready));
 
   const isAllrounder = state.mode === 'allrounder';
   const pickedList = Array.isArray(state.allrounderGames) ? state.allrounderGames : [];
@@ -935,11 +1025,11 @@ function renderRoom(state) {
   dom.btnStartMatch.disabled = !allReady || !canPlaySelected;
 
   if (!allPresent) {
-    dom.roomStatusTitle.textContent = `참가자 입장을 기다리고 있습니다 (${onlineCount}/${state.maxPlayers}명)`;
+    dom.roomStatusTitle.textContent = `참가자 입장을 기다리고 있습니다 (${onlineCount}/${cap}명)`;
     dom.roomStatusDesc.textContent =
       '초대 링크 복사 버튼을 눌러 친구들의 폰이나 PC 브라우저에서 열어 보세요.';
   } else if (!allReady) {
-    dom.roomStatusTitle.textContent = `${state.maxPlayers}명이 모두 입장했습니다!`;
+    dom.roomStatusTitle.textContent = `${cap}명이 모두 입장했습니다!`;
     dom.roomStatusDesc.textContent =
       '모두 "준비 완료" 버튼을 누르면 호스트가 대결을 시작할 수 있습니다.';
   } else if (!canPlaySelected) {
@@ -948,15 +1038,20 @@ function renderRoom(state) {
       ? `현재 ${pickedList.length}개 선택됨 · 3~7개 게임을 고르면 대결을 시작할 수 있습니다.`
       : '호스트가 종합 대결 게임 목록을 고르고 있습니다.';
   } else {
-    dom.roomStatusTitle.textContent = `${state.maxPlayers}명 전원 준비 완료!`;
+    dom.roomStatusTitle.textContent = `${cap}명 전원 준비 완료!`;
     dom.roomStatusDesc.textContent = isHost
       ? '"대결 시작" 버튼을 누르면 3초 카운트다운 후 바로 시작됩니다!'
       : '호스트가 대결을 시작하기를 기다리고 있습니다.';
   }
 
   // 방 설정 (호스트만 조작 가능)
+  const validGameId =
+    selectedGameObj && normalizeMaxPlayers(selectedGameObj.players) === cap
+      ? state.gameId
+      : DEFAULT_GAME_BY_CAP[cap] || dom.selectGame.options[0]?.value || '';
+
   dom.selectMode.value = state.mode;
-  dom.selectGame.value = state.gameId;
+  dom.selectGame.value = validGameId;
   dom.selectOmokTimeout.value = state.omokTimeoutRule || 'random';
   dom.selectMode.disabled = !isHost;
   dom.selectGame.disabled = !isHost;
@@ -964,23 +1059,24 @@ function renderRoom(state) {
 
   dom.singleGameGroup.hidden = isAllrounder;
   dom.allrounderPanel.hidden = !isAllrounder;
-  dom.omokRuleGroup.hidden = is3P
-    ? true
-    : isAllrounder
-      ? !pickedList.includes('omok')
-      : state.gameId !== 'omok';
+  dom.omokRuleGroup.hidden =
+    cap !== 2
+      ? true
+      : isAllrounder
+        ? !pickedList.includes('omok')
+        : validGameId !== 'omok';
   dom.settingsLockNote.textContent = isHost ? '호스트 권한 · 변경 시 즉시 동기화' : '호스트만 변경 가능';
 
   if (isAllrounder) {
-    renderAllrounderPicker(pickedList, isHost, state.maxPlayers);
+    renderAllrounderPicker(pickedList, isHost, cap);
     dom.selectedGamePreview.innerHTML = '';
     const titleEl = document.createElement('div');
     titleEl.className = 'preview-title';
-    titleEl.textContent = `🏆 ${is3P ? '3인 ' : ''}종합 대결 (${pickedList.length}종 연속 승부)`;
+    titleEl.textContent = `🏆 ${cap}인 종합 대결 (${pickedList.length}종 연속 승부)`;
 
     const metaEl = document.createElement('div');
     metaEl.className = 'preview-meta';
-    metaEl.textContent = '승리 1점 · 무승부 0.5점 · 동점 시 서든데스 결승!';
+    metaEl.textContent = '승리 1점 · 무승부 0.5점 · 동점 시 서든데스 결승';
 
     const listEl = document.createElement('p');
     listEl.className = 'preview-text';
@@ -993,7 +1089,7 @@ function renderRoom(state) {
 
     dom.selectedGamePreview.append(titleEl, metaEl, listEl);
   } else {
-    const game = getGameById(state.gameId);
+    const game = getGameById(validGameId);
     if (game) {
       dom.selectedGamePreview.innerHTML = '';
       const titleEl = document.createElement('div');
@@ -1052,12 +1148,13 @@ function renderAllrounderPicker(pickedList, isHost, maxPlayers = 2) {
 }
 
 function showFloatingEmote(role, emoji) {
-  const slot =
-    role === 'host'
-      ? dom.hostEmoteSlot
-      : role === 'guest2'
-        ? dom.guest2EmoteSlot
-        : dom.guestEmoteSlot;
+  const slotMap = {
+    host: dom.hostEmoteSlot,
+    guest: dom.guestEmoteSlot,
+    guest2: dom.guest2EmoteSlot,
+    guest3: dom.guest3EmoteSlot,
+  };
+  const slot = slotMap[role] || dom.guestEmoteSlot;
   if (!slot) return;
   slot.innerHTML = '';
   const bubble = document.createElement('div');
@@ -1082,7 +1179,8 @@ function appendChatLine(role, name, text) {
 
   const msgWrap = document.createElement('span');
   const nameSpan = document.createElement('span');
-  const roleCls = role === 'host' ? 'is-host' : role === 'guest2' ? 'is-guest2' : 'is-guest';
+  const validRoles = ['host', 'guest', 'guest2', 'guest3'];
+  const roleCls = validRoles.includes(role) ? `is-${role}` : 'is-guest';
   nameSpan.className = `chat-msg-name ${roleCls}`;
   nameSpan.textContent = `${name}:`;
   msgWrap.append(nameSpan, document.createTextNode(` ${text}`));
@@ -1104,10 +1202,11 @@ async function createRoomWithGame(gameId = 'omok', maxPlayers = 2) {
   const nickname = getValidatedNickname();
   if (!nickname) return;
 
-  const cap = maxPlayers === 3 ? 3 : 2;
+  const cap = normalizeMaxPlayers(maxPlayers);
   setBusy(true, '방 만드는 중...');
   try {
     clearRoomLog();
+    lastSelectGameCap = null;
     const roomState = await roomManager.createRoom(nickname, { gameId, maxPlayers: cap });
     sound.playJoin();
     setRoomCodeInUrl(roomState.code);
@@ -1143,9 +1242,7 @@ function setBusy(busy, label = '') {
   dom.btnCreateRoom.textContent =
     busy && label === '방 만드는 중...'
       ? label
-      : selectedCreatePlayers === 3
-        ? '3인 새 방 만들기'
-        : '2인 새 방 만들기';
+      : `${selectedCreatePlayers}인 새 방 만들기`;
   dom.btnJoinRoom.textContent = busy && label === '입장 중...' ? label : '방 입장';
 }
 
@@ -1165,6 +1262,7 @@ function confirmLeaveRoom() {
         variant: 'primary',
         onClick: async () => {
           closeModal();
+          lastSelectGameCap = null;
           await roomManager.leaveRoom({ notifyRemote: true });
           showToast('방에서 나왔습니다.');
         },

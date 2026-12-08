@@ -1,5 +1,8 @@
 /**
  * 실시간 20Hz 게임 공통 유틸리티 (가상 조이스틱, D-Pad, 키보드 입력, 보간, SHA-256 커밋 해시)
+ * - 텍스트 입력창 포커스 중 키보드 가로채기 방지
+ * - 모바일 터치 버튼 pointercancel / blur 시 방향키 고착 방지
+ * - 캔버스/조이스틱 이미지 인식(길게 누르기·드래그) 원천 차단
  */
 
 export function clamp(val, min, max) {
@@ -10,10 +13,6 @@ export function lerp(a, b, t) {
   return a + (b - a) * clamp(t, 0, 1);
 }
 
-/**
- * 숨김 정보 게임(숫자야구, 해전, 가위바위보) 공정성 검증용 SHA-256 해시
- * (HTTP 환경에서 crypto.subtle이 없으면 FNV-1a 폴백 해시 사용)
- */
 export async function sha256Hex(text) {
   if (window.crypto && window.crypto.subtle) {
     const data = new TextEncoder().encode(text);
@@ -43,9 +42,6 @@ export function randomSalt() {
   return Math.random().toString(36).slice(2) + Date.now().toString(36);
 }
 
-/**
- * 게스트 화면 부드러운 보간기 (20Hz 호스트 스냅샷 사이를 60fps로 보간)
- */
 export class SnapshotInterpolator {
   constructor(tickMs = 50) {
     this.tickMs = tickMs;
@@ -72,9 +68,12 @@ export class SnapshotInterpolator {
   }
 }
 
-/**
- * PC 키보드 + 모바일 가상 조이스틱 + 액션 버튼 통합 컨트롤러
- */
+function isTypingElement(el) {
+  if (!el) return false;
+  const tag = (el.tagName || '').toUpperCase();
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+}
+
 export function createArcadeControls({
   container,
   mode = 'joystick', // 'joystick' | 'dpad' | 'leftright'
@@ -88,6 +87,7 @@ export function createArcadeControls({
   let destroyed = false;
 
   const onKeyDown = (e) => {
+    if (isTypingElement(document.activeElement)) return;
     const k = e.key.toLowerCase();
     if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) {
       e.preventDefault();
@@ -110,12 +110,20 @@ export function createArcadeControls({
     keys.delete(e.key.toLowerCase());
   };
 
+  const onWindowBlur = () => {
+    keys.clear();
+    joyX = 0;
+    joyY = 0;
+  };
+
   window.addEventListener('keydown', onKeyDown, { passive: false });
   window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', onWindowBlur);
 
-  // 모바일/태블릿 터치 컨트롤 바
   const bar = document.createElement('div');
   bar.className = 'touch-controls-bar';
+  bar.addEventListener('contextmenu', (e) => e.preventDefault());
+  bar.addEventListener('dragstart', (e) => e.preventDefault());
 
   let joyBase = null;
   let joyKnob = null;
@@ -133,8 +141,8 @@ export function createArcadeControls({
     const ratio = dist > maxR ? maxR / dist : 1;
     const nx = (dx * ratio) / maxR;
     const ny = (dy * ratio) / maxR;
-    joyX = Math.abs(nx) < 0.1 ? 0 : nx;
-    joyY = Math.abs(ny) < 0.1 ? 0 : ny;
+    joyX = Math.abs(nx) < 0.08 ? 0 : nx;
+    joyY = Math.abs(ny) < 0.08 ? 0 : ny;
     joyKnob.style.transform = `translate(${dx * ratio}px, ${dy * ratio}px)`;
   };
 
@@ -148,14 +156,20 @@ export function createArcadeControls({
   if (mode === 'joystick') {
     joyBase = document.createElement('div');
     joyBase.className = 'virtual-joystick';
+    joyBase.draggable = false;
     joyKnob = document.createElement('div');
     joyKnob.className = 'virtual-joystick-knob';
+    joyKnob.draggable = false;
     joyBase.appendChild(joyKnob);
 
     joyBase.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       activePointerId = e.pointerId;
-      joyBase.setPointerCapture(e.pointerId);
+      try {
+        joyBase.setPointerCapture(e.pointerId);
+      } catch {
+        // 무시
+      }
       updateJoyFromPoint(e.clientX, e.clientY);
     });
     joyBase.addEventListener('pointermove', (e) => {
@@ -167,6 +181,7 @@ export function createArcadeControls({
       if (e.pointerId === activePointerId) resetJoy();
     });
     joyBase.addEventListener('pointercancel', resetJoy);
+    joyBase.addEventListener('lostpointercapture', resetJoy);
 
     bar.appendChild(joyBase);
   } else if (mode === 'dpad') {
@@ -202,27 +217,28 @@ export function createArcadeControls({
     rightBtn.className = 'btn-secondary btn-lg lr-btn';
     rightBtn.textContent = '오른쪽 ▶';
 
+    const releaseLeft = () => {
+      if (joyX < 0) joyX = 0;
+    };
+    const releaseRight = () => {
+      if (joyX > 0) joyX = 0;
+    };
+
     leftBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       joyX = -1;
     });
-    leftBtn.addEventListener('pointerup', () => {
-      if (joyX < 0) joyX = 0;
-    });
-    leftBtn.addEventListener('pointerleave', () => {
-      if (joyX < 0) joyX = 0;
-    });
+    leftBtn.addEventListener('pointerup', releaseLeft);
+    leftBtn.addEventListener('pointerleave', releaseLeft);
+    leftBtn.addEventListener('pointercancel', releaseLeft);
 
     rightBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       joyX = 1;
     });
-    rightBtn.addEventListener('pointerup', () => {
-      if (joyX > 0) joyX = 0;
-    });
-    rightBtn.addEventListener('pointerleave', () => {
-      if (joyX > 0) joyX = 0;
-    });
+    rightBtn.addEventListener('pointerup', releaseRight);
+    rightBtn.addEventListener('pointerleave', releaseRight);
+    rightBtn.addEventListener('pointercancel', releaseRight);
 
     lrWrap.append(leftBtn, rightBtn);
     bar.appendChild(lrWrap);
@@ -268,6 +284,7 @@ export function createArcadeControls({
       destroyed = true;
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
       bar.remove();
     },
   };

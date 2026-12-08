@@ -1,34 +1,44 @@
 /**
- * 실시간 네트워크 통신 모듈
+ * 실시간 네트워크 통신 모듈 (2인 · 3인 · 4인 통합 지원)
  * - 운영 모드: Supabase Realtime (Broadcast + Presence) 중심 + PostgreSQL rooms 테이블 보조
- *   (SQL 테이블이나 RLS가 아직 안 돼 있어도 Realtime Broadcast/Presence만으로 1대1 방이 동작하도록 보강)
- * - 미설정 테스트 모드: 같은 브라우저 두 탭에서 테스트 가능한 BroadcastChannel 폴백
- *
- * 공통 이벤트 메시지 규격:
- * { type, seq, ordered, senderId, role, ts, payload }
+ * - 미설정 테스트 모드: 같은 브라우저 여러 탭에서 테스트 가능한 BroadcastChannel 폴백
+ * - 핵심 안정화:
+ *   1) 탭 복제 시 sessionStorage playerId 충돌 방지를 위해 탭 인스턴스별 고유 UUID 발급
+ *   2) 이전 방 채널의 지연 콜백(Presence/Broadcast)을 완벽 차단하는 channel identity 가드
+ *   3) 4인 실시간 동기화를 위한 40 events/sec 대역폭 + 2/3/4인 빠른 매칭 지원
  */
 import { CONFIG, validateSupabaseConfig } from '../config.js';
 
-const LOCAL_ROOMS_STORAGE_KEY = 'duel_arena_local_rooms_v1';
-const PLAYER_ID_KEY = 'duel_arena_player_id';
+const LOCAL_ROOMS_STORAGE_KEY = 'duel_arena_local_rooms_v2';
+
+export function normalizeMaxPlayers(val) {
+  const n = Number(val);
+  if (n === 4) return 4;
+  if (n === 3) return 3;
+  return 2;
+}
+
+let tabUniquePlayerId = null;
 
 export function getOrCreatePlayerId() {
-  let id = sessionStorage.getItem(PLAYER_ID_KEY);
-  if (!id) {
-    if (window.crypto && typeof window.crypto.randomUUID === 'function') {
-      id = window.crypto.randomUUID();
+  if (!tabUniquePlayerId) {
+    if (typeof window !== 'undefined' && window.crypto && typeof window.crypto.randomUUID === 'function') {
+      tabUniquePlayerId = window.crypto.randomUUID();
     } else {
-      id = `p_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      tabUniquePlayerId = `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 11)}`;
     }
-    sessionStorage.setItem(PLAYER_ID_KEY, id);
   }
-  return id;
+  return tabUniquePlayerId;
 }
 
 class NetworkManager {
   constructor() {
     this.configCheck = validateSupabaseConfig();
-    this.hasSdk = Boolean(window.supabase && typeof window.supabase.createClient === 'function');
+    this.hasSdk = Boolean(
+      typeof window !== 'undefined' &&
+        window.supabase &&
+        typeof window.supabase.createClient === 'function'
+    );
     this.mode = this.configCheck.ok && this.hasSdk ? 'supabase' : 'local';
 
     this.supabase = null;
@@ -70,7 +80,7 @@ class NetworkManager {
         {
           realtime: {
             params: {
-              eventsPerSecond: 25,
+              eventsPerSecond: 40,
             },
           },
         }
@@ -81,7 +91,7 @@ class NetworkManager {
   }
 
   _bindMobileRecovery() {
-    // 모바일에서 카톡으로 초대 링크를 보내고 브라우저로 돌아왔을 때 WebSocket/Presence 자동 복구
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
     const recover = () => {
       if (document.visibilityState === 'hidden') return;
       if (!this.roomCode || !this.presencePayload) return;
@@ -104,9 +114,9 @@ class NetworkManager {
 
   getModeLabel() {
     if (this.mode === 'supabase') {
-      return this.dbAvailable ? 'Supabase 실시간 + DB' : 'Supabase 실시간 연결';
+      return this.dbAvailable ? '실시간 서버 연결됨' : '실시간 채널 연결됨';
     }
-    return '로컬 2탭 테스트 모드';
+    return '로컬 멀티탭 테스트 모드';
   }
 
   getPlayerId() {
@@ -118,7 +128,7 @@ class NetworkManager {
   }
 
   // --------------------------------------------------------------------------
-  // 방 DB 관리 (보조 저장소: SQL/RLS 문제가 있어도 실시간 방은 멈추지 않음)
+  // 방 DB 관리 (보조 저장소: SQL/RLS 제약이 있어도 실시간 방은 멈추지 않음)
   // --------------------------------------------------------------------------
 
   async cleanupStaleRooms() {
@@ -151,6 +161,7 @@ class NetworkManager {
   async createRoomRecord({ code, hostName, gameId, mode, maxPlayers = 2 }) {
     await this.cleanupStaleRooms();
 
+    const cap = normalizeMaxPlayers(maxPlayers);
     const record = {
       code,
       host_id: this.playerId,
@@ -160,7 +171,7 @@ class NetworkManager {
       status: 'waiting',
       game_id: gameId,
       mode,
-      max_players: maxPlayers === 3 ? 3 : CONFIG.MAX_PLAYERS,
+      max_players: cap,
     };
 
     if (this.mode === 'supabase') {
@@ -174,15 +185,15 @@ class NetworkManager {
         if (!error && data) {
           this.dbAvailable = true;
           this.lastDbWarning = null;
-          return { record: data, persisted: true };
+          // DB 기본값이 덮어쓰더라도 요청한 cap을 보존
+          return { record: { ...data, max_players: cap }, persisted: true };
         }
 
-        // 코드 중복(23505)만 재발급을 위해 throw
         if (error && error.code === '23505') {
           throw new Error('DUPLICATE_CODE');
         }
 
-        // 테이블 미생성 / RLS 오류 등에서는 실시간 채널 전용 모드로 안전 폴백
+        // 테이블 미생성 / RLS / CHECK 제약 등에서는 실시간 전용 모드로 안전 폴백
         this.dbAvailable = false;
         this.lastDbWarning = this._friendlyError(error);
         console.warn('[DUEL ARENA] rooms 테이블 저장 건너뜀 (실시간 모드로 계속 진행):', error?.message);
@@ -259,6 +270,7 @@ class NetworkManager {
   async connectRoomChannel({ code, role, name, ready = false, maxPlayers = 2, trackImmediately = true }) {
     await this.disconnectRoomChannel();
 
+    const cap = normalizeMaxPlayers(maxPlayers);
     this.roomCode = code;
     this.connId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     this.role = role;
@@ -270,7 +282,7 @@ class NetworkManager {
           role,
           name,
           ready,
-          maxPlayers,
+          maxPlayers: cap,
           joinedAt: Date.now(),
         }
       : null;
@@ -295,13 +307,14 @@ class NetworkManager {
   }
 
   async trackSelf({ role, name, ready = false, maxPlayers = 2 }) {
+    const cap = normalizeMaxPlayers(maxPlayers);
     this.role = role;
     this.presencePayload = {
       playerId: this.playerId,
       role,
       name,
       ready,
-      maxPlayers,
+      maxPlayers: cap,
       joinedAt: Date.now(),
     };
     await this.updatePresence({});
@@ -309,6 +322,7 @@ class NetworkManager {
 
   async updatePresence(patch) {
     if (!this.presencePayload) return;
+    if (patch.role) this.role = patch.role;
     this.presencePayload = { ...this.presencePayload, ...patch };
 
     if (this.mode === 'supabase' && this.channel) {
@@ -341,6 +355,7 @@ class NetworkManager {
       senderId: this.playerId,
       connId: this.connId,
       role: this.role,
+      roomCode: this.roomCode,
       ts: Date.now(),
       payload,
     };
@@ -361,19 +376,23 @@ class NetworkManager {
 
   async disconnectRoomChannel() {
     this._stopPingLoop();
+    const prevChannel = this.channel;
+    const prevLocal = this.localChannel;
+
+    this.channel = null;
+    this.localChannel = null;
     this.roomCode = null;
     this.role = null;
     this.presencePayload = null;
     this.lastSeqBySender.clear();
 
-    if (this.channel && this.supabase) {
+    if (prevChannel && this.supabase) {
       try {
-        await this.channel.untrack();
-        await this.supabase.removeChannel(this.channel);
+        await prevChannel.untrack();
+        await this.supabase.removeChannel(prevChannel);
       } catch {
         // 종료 시 에러 무시
       }
-      this.channel = null;
     }
 
     if (this.localHeartbeatTimer) {
@@ -381,29 +400,28 @@ class NetworkManager {
       this.localHeartbeatTimer = null;
     }
 
-    if (this.localChannel) {
+    if (prevLocal) {
       try {
-        this.localChannel.postMessage({
+        prevLocal.postMessage({
           kind: 'presence:leave',
           playerId: this.playerId,
         });
-        this.localChannel.close();
+        prevLocal.close();
       } catch {
         // 종료 시 에러 무시
       }
-      this.localChannel = null;
     }
     this.localPresenceMap.clear();
   }
 
   // --------------------------------------------------------------------------
-  // 빠른 매칭 대기열 (Supabase Realtime Presence / 로컬 BroadcastChannel)
+  // 빠른 매칭 대기열 (2인 · 3인 · 4인 지원)
   // --------------------------------------------------------------------------
 
   startQuickMatch({ name, maxPlayers = 2, onMatchHost, onMatchGuest, onQueueUpdate, onError }) {
     this.stopQuickMatch();
 
-    const targetCount = maxPlayers === 3 ? 3 : 2;
+    const targetCount = normalizeMaxPlayers(maxPlayers);
     const myId = this.playerId;
     const myJoinedAt = Date.now();
     let matched = false;
@@ -462,10 +480,12 @@ class NetworkManager {
       this._qmChannel = ch;
 
       ch.on('broadcast', { event: 'qm_matched' }, ({ payload }) => {
+        if (this._qmChannel !== ch) return;
         handleMatchedPayload(payload);
       });
 
       ch.on('presence', { event: 'sync' }, () => {
+        if (this._qmChannel !== ch) return;
         const entries = this._extractSupabaseParticipants(ch.presenceState());
         checkGroup(entries, (msg) => {
           ch.send({ type: 'broadcast', event: 'qm_matched', payload: msg });
@@ -473,6 +493,7 @@ class NetworkManager {
       });
 
       ch.subscribe(async (status) => {
+        if (this._qmChannel !== ch) return;
         if (status === 'SUBSCRIBED') {
           await ch.track({ playerId: myId, name, joinedAt: myJoinedAt });
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
@@ -490,6 +511,7 @@ class NetworkManager {
     peers.set(myId, { playerId: myId, name, joinedAt: myJoinedAt });
 
     bc.onmessage = (e) => {
+      if (this._qmLocalChannel !== bc) return;
       const msg = e.data;
       if (!msg || matched) return;
       if (msg.kind === 'qm_hello') {
@@ -509,18 +531,20 @@ class NetworkManager {
 
   stopQuickMatch() {
     if (this._qmChannel && this.supabase) {
-      this._qmChannel.untrack().catch(() => {});
-      this.supabase.removeChannel(this._qmChannel).catch(() => {});
+      const ch = this._qmChannel;
       this._qmChannel = null;
+      ch.untrack().catch(() => {});
+      this.supabase.removeChannel(ch).catch(() => {});
     }
     if (this._qmLocalChannel) {
-      this._qmLocalChannel.close();
+      const bc = this._qmLocalChannel;
       this._qmLocalChannel = null;
+      bc.close();
     }
   }
 
   // --------------------------------------------------------------------------
-  // 1클릭 연결 상태 자가 진단 (GitHub Pages 배포 점검용)
+  // 1클릭 연결 상태 자가 진단
   // --------------------------------------------------------------------------
 
   async runDiagnostics() {
@@ -550,7 +574,6 @@ class NetworkManager {
       return items;
     }
 
-    // 3. Realtime WebSocket 실제 접속 테스트
     const startMs = Date.now();
     const realtimeResult = await new Promise((resolve) => {
       const testName = `diag:${this.playerId.slice(0, 8)}:${Date.now()}`;
@@ -593,14 +616,13 @@ class NetworkManager {
       detail: realtimeResult.detail,
     });
 
-    // 4. rooms 테이블 확인
     try {
       const { error } = await this.supabase.from('rooms').select('code').limit(1);
       if (error) {
         items.push({
           label: '4. 방 DB 테이블 (rooms)',
           ok: false,
-          detail: `${this._friendlyError(error)} (단, 3번이 성공이면 실시간 방 기능은 동작합니다)`,
+          detail: `${this._friendlyError(error)} (단, 3번이 성공이면 실시간 방 기능은 정상 동작합니다)`,
         });
       } else {
         items.push({
@@ -621,7 +643,7 @@ class NetworkManager {
   }
 
   // --------------------------------------------------------------------------
-  // 내부 구현: Supabase Realtime
+  // 내부 구현: Supabase Realtime (채널 가드 포함)
   // --------------------------------------------------------------------------
 
   _extractSupabaseParticipants(rawState) {
@@ -638,6 +660,14 @@ class NetworkManager {
     return new Promise((resolve, reject) => {
       let settled = false;
 
+      const channel = this.supabase.channel(`room:${code}`, {
+        config: {
+          broadcast: { self: false, ack: false },
+          presence: { key: this.playerId },
+        },
+      });
+      this.channel = channel;
+
       const timeout = setTimeout(() => {
         if (!settled) {
           settled = true;
@@ -649,23 +679,19 @@ class NetworkManager {
         }
       }, 8000);
 
-      const channel = this.supabase.channel(`room:${code}`, {
-        config: {
-          broadcast: { self: false, ack: false },
-          presence: { key: this.playerId },
-        },
-      });
-
       channel.on('broadcast', { event: 'arena_event' }, ({ payload }) => {
+        if (this.channel !== channel) return;
         this._handleIncomingEnvelope(payload);
       });
 
       channel.on('presence', { event: 'sync' }, () => {
+        if (this.channel !== channel) return;
         const participants = this._extractSupabaseParticipants(channel.presenceState());
         this.handlers.onPresenceSync(participants);
       });
 
       channel.subscribe(async (status) => {
+        if (this.channel !== channel) return;
         if (status === 'SUBSCRIBED') {
           try {
             if (trackImmediately && this.presencePayload) {
@@ -693,13 +719,11 @@ class NetworkManager {
           }
         }
       });
-
-      this.channel = channel;
     });
   }
 
   // --------------------------------------------------------------------------
-  // 내부 구현: 로컬 2탭 테스트용 BroadcastChannel
+  // 내부 구현: 로컬 멀티탭 테스트용 BroadcastChannel
   // --------------------------------------------------------------------------
 
   _connectLocalChannel(code, trackImmediately) {
@@ -715,6 +739,7 @@ class NetworkManager {
     }
 
     bc.onmessage = (event) => {
+      if (this.localChannel !== bc) return;
       const msg = event.data;
       if (!msg) return;
 
@@ -761,13 +786,13 @@ class NetworkManager {
     }
 
     this.localHeartbeatTimer = setInterval(() => {
-      if (!this.localChannel) return;
+      if (this.localChannel !== bc) return;
       if (this.presencePayload) {
         this.localPresenceMap.set(this.playerId, {
           ...this.presencePayload,
           lastSeen: Date.now(),
         });
-        this.localChannel.postMessage({
+        bc.postMessage({
           kind: 'presence:upsert',
           state: this.presencePayload,
         });
@@ -796,6 +821,9 @@ class NetworkManager {
 
   _handleIncomingEnvelope(envelope) {
     if (!envelope || !envelope.type || envelope.senderId === this.playerId) {
+      return;
+    }
+    if (envelope.roomCode && this.roomCode && envelope.roomCode !== this.roomCode) {
       return;
     }
 
