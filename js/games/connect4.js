@@ -184,6 +184,8 @@ class Connect4Game {
   }
 
   _handleKeyDown(e) {
+    const tag = (e.target?.tagName || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
     if (this.finished || this.currentTurn !== this.ctx.myRole) return;
 
     if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {

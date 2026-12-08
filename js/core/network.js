@@ -43,12 +43,18 @@ class NetworkManager {
 
     this.supabase = null;
     this.dbAvailable = this.mode === 'supabase';
+    this._dbTableMissing = false;
     this.lastDbWarning = null;
 
     this.channel = null;
     this.localChannel = null;
     this.localPresenceMap = new Map();
     this.localHeartbeatTimer = null;
+
+    this._intentionalDisconnect = false;
+    this._reconnecting = false;
+    this._reconnectAttempts = 0;
+    this._reconnectTimer = null;
 
     this.roomCode = null;
     this.playerId = getOrCreatePlayerId();
@@ -92,15 +98,50 @@ class NetworkManager {
 
   _bindMobileRecovery() {
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
+    let lastRecoverAt = 0;
     const recover = () => {
       if (document.visibilityState === 'hidden') return;
-      if (!this.roomCode || !this.presencePayload) return;
+      if (!this.roomCode) return;
 
-      this.updatePresence({}).catch(() => {});
-      this.handlers.onVisibilityRestore();
+      const now = Date.now();
+      if (now - lastRecoverAt < 350) return;
+      lastRecoverAt = now;
+
+      if (this.mode === 'supabase') {
+        const chState = this.channel?.state;
+        const needsReconnect =
+          !this.channel || (chState && chState !== 'joined' && chState !== 'joining');
+        if (needsReconnect) {
+          this._reconnectSupabaseChannel();
+          return;
+        }
+        if (this.presencePayload) {
+          this.updatePresence({}).catch(() => {});
+        }
+        this.handlers.onVisibilityRestore();
+        return;
+      }
+
+      if (this.mode === 'local' && this.localChannel) {
+        if (this.presencePayload) {
+          this.localPresenceMap.set(this.playerId, {
+            ...this.presencePayload,
+            lastSeen: Date.now(),
+          });
+          this.localChannel.postMessage({
+            kind: 'presence:upsert',
+            state: this.presencePayload,
+          });
+        }
+        this.localChannel.postMessage({ kind: 'presence:ping' });
+        this._emitLocalPresence();
+        this.handlers.onVisibilityRestore();
+      }
     };
 
     document.addEventListener('visibilitychange', recover);
+    window.addEventListener('focus', recover);
+    window.addEventListener('pageshow', recover);
     window.addEventListener('online', recover);
   }
 
@@ -131,10 +172,26 @@ class NetworkManager {
   // 방 DB 관리 (보조 저장소: SQL/RLS 제약이 있어도 실시간 방은 멈추지 않음)
   // --------------------------------------------------------------------------
 
+  _isMissingTableError(error) {
+    const code = String(error?.code || '');
+    const msg = String(error?.message || error || '');
+    return (
+      code === 'PGRST205' ||
+      code === '42P01' ||
+      msg.includes('Could not find the table') ||
+      msg.includes('does not exist')
+    );
+  }
+
   async cleanupStaleRooms() {
     if (this.mode === 'supabase') {
+      if (!this.dbAvailable || this._dbTableMissing) return;
       try {
-        await this.supabase.rpc('cleanup_stale_rooms');
+        const { error } = await this.supabase.rpc('cleanup_stale_rooms');
+        if (error && this._isMissingTableError(error)) {
+          this._dbTableMissing = true;
+          this.dbAvailable = false;
+        }
       } catch {
         // 정리 RPC 미설치 시 무시
       }
@@ -159,8 +216,6 @@ class NetworkManager {
   }
 
   async createRoomRecord({ code, hostName, gameId, mode, maxPlayers = 2 }) {
-    await this.cleanupStaleRooms();
-
     const cap = normalizeMaxPlayers(maxPlayers);
     const record = {
       code,
@@ -175,6 +230,10 @@ class NetworkManager {
     };
 
     if (this.mode === 'supabase') {
+      if (this._dbTableMissing || !this.dbAvailable) {
+        return { record, persisted: false };
+      }
+      await this.cleanupStaleRooms();
       try {
         const { data, error } = await this.supabase
           .from('rooms')
@@ -193,19 +252,25 @@ class NetworkManager {
           throw new Error('DUPLICATE_CODE');
         }
 
-        // 테이블 미생성 / RLS / CHECK 제약 등에서는 실시간 전용 모드로 안전 폴백
+        // 테이블 미생성 / RLS / CHECK 제약 등에서는 실시간 전용 모드로 안전 폴백 (이후 불필요한 404 반복 차단)
         this.dbAvailable = false;
+        if (this._isMissingTableError(error)) {
+          this._dbTableMissing = true;
+        }
         this.lastDbWarning = this._friendlyError(error);
-        console.warn('[DUEL ARENA] rooms 테이블 저장 건너뜀 (실시간 모드로 계속 진행):', error?.message);
         return { record, persisted: false, warning: this.lastDbWarning };
       } catch (err) {
         if (err.message === 'DUPLICATE_CODE') throw err;
         this.dbAvailable = false;
+        if (this._isMissingTableError(err)) {
+          this._dbTableMissing = true;
+        }
         this.lastDbWarning = this._friendlyError(err);
         return { record, persisted: false, warning: this.lastDbWarning };
       }
     }
 
+    await this.cleanupStaleRooms();
     const rooms = this._readLocalRooms();
     if (rooms[code]) {
       throw new Error('DUPLICATE_CODE');
@@ -218,6 +283,7 @@ class NetworkManager {
 
   async getRoomRecord(code) {
     if (this.mode === 'supabase') {
+      if (this._dbTableMissing || !this.dbAvailable) return null;
       try {
         const { data, error } = await this.supabase
           .from('rooms')
@@ -227,6 +293,9 @@ class NetworkManager {
 
         if (error) {
           this.dbAvailable = false;
+          if (this._isMissingTableError(error)) {
+            this._dbTableMissing = true;
+          }
           this.lastDbWarning = this._friendlyError(error);
           return null;
         }
@@ -244,9 +313,13 @@ class NetworkManager {
 
   async updateRoomRecord(code, patch) {
     if (this.mode === 'supabase') {
-      if (!this.dbAvailable) return;
+      if (!this.dbAvailable || this._dbTableMissing) return;
       try {
-        await this.supabase.from('rooms').update(patch).eq('code', code);
+        const { error } = await this.supabase.from('rooms').update(patch).eq('code', code);
+        if (error && this._isMissingTableError(error)) {
+          this._dbTableMissing = true;
+          this.dbAvailable = false;
+        }
       } catch {
         // 보조 DB 갱신 실패는 실시간 진행을 막지 않음
       }
@@ -271,6 +344,9 @@ class NetworkManager {
     await this.disconnectRoomChannel();
 
     const cap = normalizeMaxPlayers(maxPlayers);
+    this._intentionalDisconnect = false;
+    this._reconnecting = false;
+    this._reconnectAttempts = 0;
     this.roomCode = code;
     this.connId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     this.role = role;
@@ -375,6 +451,13 @@ class NetworkManager {
   }
 
   async disconnectRoomChannel() {
+    this._intentionalDisconnect = true;
+    this._reconnecting = false;
+    this._reconnectAttempts = 0;
+    if (this._reconnectTimer) {
+      clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = null;
+    }
     this._stopPingLoop();
     const prevChannel = this.channel;
     const prevLocal = this.localChannel;
@@ -442,13 +525,26 @@ class NetworkManager {
 
       if (leader.playerId === myId && followers.every((f) => f.playerId !== myId)) {
         matched = true;
-        onMatchHost(followers, (roomCode) => {
-          broadcastMatch({
+        onMatchHost(followers, async (roomCode) => {
+          const msg = {
             hostId: myId,
             targetIds: followers.map((f) => f.playerId),
             roomCode,
             maxPlayers: targetCount,
-          });
+          };
+          try {
+            await broadcastMatch(msg);
+          } catch {
+            // 1차 전송 실패 무시 후 재시도
+          }
+          // 게스트가 qm_matched 브로드캐스트를 확실히 수신한 뒤 대기열 채널 정리
+          await new Promise((r) => setTimeout(r, 220));
+          try {
+            await broadcastMatch(msg);
+          } catch {
+            // 무시
+          }
+          await new Promise((r) => setTimeout(r, 380));
           this.stopQuickMatch();
         });
       }
@@ -487,9 +583,9 @@ class NetworkManager {
       ch.on('presence', { event: 'sync' }, () => {
         if (this._qmChannel !== ch) return;
         const entries = this._extractSupabaseParticipants(ch.presenceState());
-        checkGroup(entries, (msg) => {
-          ch.send({ type: 'broadcast', event: 'qm_matched', payload: msg });
-        });
+        checkGroup(entries, (msg) =>
+          ch.send({ type: 'broadcast', event: 'qm_matched', payload: msg })
+        );
       });
 
       ch.subscribe(async (status) => {
@@ -521,6 +617,11 @@ class NetworkManager {
       } else if (msg.kind === 'qm_ack') {
         peers.set(msg.state.playerId, msg.state);
         checkGroup(Array.from(peers.values()), (m) => bc.postMessage({ kind: 'qm_matched', payload: m }));
+      } else if (msg.kind === 'qm_leave') {
+        if (msg.playerId) {
+          peers.delete(msg.playerId);
+          if (onQueueUpdate) onQueueUpdate(peers.size, targetCount);
+        }
       } else if (msg.kind === 'qm_matched') {
         handleMatchedPayload(msg.payload);
       }
@@ -539,7 +640,12 @@ class NetworkManager {
     if (this._qmLocalChannel) {
       const bc = this._qmLocalChannel;
       this._qmLocalChannel = null;
-      bc.close();
+      try {
+        bc.postMessage({ kind: 'qm_leave', playerId: this.playerId });
+        bc.close();
+      } catch {
+        // 무시
+      }
     }
   }
 
@@ -693,6 +799,7 @@ class NetworkManager {
       channel.subscribe(async (status) => {
         if (this.channel !== channel) return;
         if (status === 'SUBSCRIBED') {
+          this._reconnectAttempts = 0;
           try {
             if (trackImmediately && this.presencePayload) {
               await channel.track(this.presencePayload);
@@ -709,17 +816,83 @@ class NetworkManager {
               reject(err);
             }
           }
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          const err = new Error('실시간 서버 연결에 실패했습니다. 네트워크 상태와 Supabase 키를 확인해 주세요.');
-          this.handlers.onConnectionError(err);
+        } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
           if (!settled) {
             settled = true;
             clearTimeout(timeout);
+            const err = new Error('실시간 서버 연결에 실패했습니다. 네트워크 상태와 Supabase 키를 확인해 주세요.');
+            this.handlers.onConnectionError(err);
             reject(err);
+          } else if (!this._intentionalDisconnect && this.roomCode) {
+            // 탭 전환·모바일 절전·일시적 네트워크 끊김 후 자동 재구독 복구
+            this._scheduleSupabaseReconnect();
           }
         }
       });
     });
+  }
+
+  _scheduleSupabaseReconnect() {
+    if (this._intentionalDisconnect || !this.roomCode || this._reconnecting || this._reconnectTimer) {
+      return;
+    }
+    if (this._reconnectAttempts >= 5) {
+      this.handlers.onConnectionError(
+        new Error('실시간 채널 연결이 끊어졌습니다. 네트워크 상태를 확인해 주세요.')
+      );
+      return;
+    }
+    const delay = Math.min(3500, 900 + this._reconnectAttempts * 800);
+    this._reconnectTimer = setTimeout(() => {
+      this._reconnectTimer = null;
+      this._reconnectSupabaseChannel();
+    }, delay);
+  }
+
+  async _reconnectSupabaseChannel() {
+    if (
+      this.mode !== 'supabase' ||
+      !this.supabase ||
+      !this.roomCode ||
+      this._intentionalDisconnect ||
+      this._reconnecting
+    ) {
+      return;
+    }
+
+    const code = this.roomCode;
+    const prevChannel = this.channel;
+    this._reconnecting = true;
+    this._reconnectAttempts += 1;
+
+    try {
+      this.channel = null;
+      if (prevChannel) {
+        try {
+          await this.supabase.removeChannel(prevChannel);
+        } catch {
+          // 이전 끊긴 채널 제거 오류 무시
+        }
+      }
+      if (this._intentionalDisconnect || this.roomCode !== code) return;
+
+      // 새 connId와 outSeq로 전환해 상대측 seq 중복 필터에 걸리지 않도록 보장
+      this.connId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      this.outSeq = 0;
+
+      await this._connectSupabaseChannel(code, Boolean(this.presencePayload));
+      if (!this._intentionalDisconnect && this.roomCode === code) {
+        this.handlers.onVisibilityRestore();
+      }
+    } catch {
+      if (!this._intentionalDisconnect && this.roomCode === code) {
+        this._reconnecting = false;
+        this._scheduleSupabaseReconnect();
+        return;
+      }
+    } finally {
+      this._reconnecting = false;
+    }
   }
 
   // --------------------------------------------------------------------------
@@ -759,6 +932,14 @@ class NetworkManager {
             state: this.presencePayload,
           });
         }
+      } else if (msg.kind === 'presence:ping') {
+        // 백그라운드 탭은 setInterval이 쓰로틀되지만 BroadcastChannel.onmessage는 즉시 응답하므로 생존 확인 가능
+        if (this.presencePayload) {
+          bc.postMessage({
+            kind: 'presence:upsert',
+            state: this.presencePayload,
+          });
+        }
       } else if (msg.kind === 'presence:upsert') {
         if (msg.state && msg.state.playerId) {
           this.localPresenceMap.set(msg.state.playerId, {
@@ -787,10 +968,11 @@ class NetworkManager {
 
     this.localHeartbeatTimer = setInterval(() => {
       if (this.localChannel !== bc) return;
+      const now = Date.now();
       if (this.presencePayload) {
         this.localPresenceMap.set(this.playerId, {
           ...this.presencePayload,
-          lastSeen: Date.now(),
+          lastSeen: now,
         });
         bc.postMessage({
           kind: 'presence:upsert',
@@ -798,16 +980,23 @@ class NetworkManager {
         });
       }
 
-      const now = Date.now();
+      let needPing = false;
       let removed = false;
       for (const [pid, info] of this.localPresenceMap.entries()) {
-        if (pid !== this.playerId && now - info.lastSeen > 6000) {
+        if (pid === this.playerId) continue;
+        const silentMs = now - info.lastSeen;
+        if (silentMs > 30000) {
           this.localPresenceMap.delete(pid);
           removed = true;
+        } else if (silentMs > 5000) {
+          needPing = true;
         }
       }
+      if (needPing) {
+        bc.postMessage({ kind: 'presence:ping' });
+      }
       if (removed) this._emitLocalPresence();
-    }, 2000);
+    }, 2500);
   }
 
   _emitLocalPresence() {

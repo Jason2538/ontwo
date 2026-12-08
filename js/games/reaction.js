@@ -27,6 +27,8 @@ class ReactionGame {
     this.pingSentAt = 0;
 
     this._onKeyDown = (e) => {
+      const tag = (e.target?.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
       if (e.code === 'Space' && !e.repeat) {
         e.preventDefault();
         this._handleTap();

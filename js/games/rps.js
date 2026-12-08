@@ -48,6 +48,8 @@ class RpsGame {
     this.nextTimer = null;
 
     this._onKeyDown = (e) => {
+      const tag = (e.target?.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
       if (this.myCommitted || this.revealing || this.finished) return;
       if (e.key === '1') this._pick('scissors');
       else if (e.key === '2') this._pick('rock');

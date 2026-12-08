@@ -333,11 +333,14 @@ class RoomManager {
       let finished = false;
       let retryTimer = null;
 
+      let presenceFallbackTimer = null;
+
       const finish = (result) => {
         if (finished) return;
         finished = true;
         clearTimeout(timeoutTimer);
         if (retryTimer) clearInterval(retryTimer);
+        if (presenceFallbackTimer) clearTimeout(presenceFallbackTimer);
         this.pendingProbe = null;
         resolve(result);
       };
@@ -395,6 +398,19 @@ class RoomManager {
         };
       };
 
+      const schedulePresenceFallbackIfHostSeen = (participants) => {
+        if (finished || presenceFallbackTimer) return;
+        const hostP = participants.find((p) => p.role === 'host' && p.playerId !== myId);
+        if (!hostP) return;
+        // 호스트가 초대 링크를 복사하고 다른 탭에 가 있더라도 1.6초 뒤 Presence로 자동 입장 허용
+        presenceFallbackTimer = setTimeout(() => {
+          if (finished) return;
+          const cur = network.getCurrentPresenceParticipants();
+          const res = buildFallbackFromPresence(cur);
+          if (res) finish(res);
+        }, 1600);
+      };
+
       this.pendingProbe = {
         myId,
         onPresence: (participants) => {
@@ -417,7 +433,9 @@ class RoomManager {
               ok: false,
               message: `가득 찬 방입니다. (최대 ${cap}명까지 입장 가능)`,
             });
+            return;
           }
+          schedulePresenceFallbackIfHostSeen(participants);
         },
         onReply: (payload) => {
           if (payload?.targetId && payload.targetId !== myId) return;
@@ -469,6 +487,9 @@ class RoomManager {
       sendProbe();
       retryTimer = setInterval(sendProbe, 450);
 
+      // 이미 Presence가 채워져 있을 경우 폴백 타이머 준비
+      schedulePresenceFallbackIfHostSeen(network.getCurrentPresenceParticipants());
+
       const timeoutTimer = setTimeout(() => {
         // 호스트 reply가 네트워크 지연으로 누락되었지만 Presence에 호스트가 살아 있는 경우 폴백
         const cur = network.getCurrentPresenceParticipants();
@@ -509,7 +530,7 @@ class RoomManager {
           message:
             '존재하지 않거나 이미 닫힌 방입니다. 친구가 방 화면을 열어둔 상태인지와 5자리 코드를 확인해 주세요.',
         });
-      }, 2600);
+      }, 4500);
     });
   }
 
@@ -652,6 +673,7 @@ class RoomManager {
     } else {
       network.send('room:sync_request', { name: this.state.myName, role: this.state.myRole }, { ordered: false });
     }
+    this._emit({ type: 'visibility_restore' });
   }
 
   // --------------------------------------------------------------------------
@@ -745,8 +767,15 @@ class RoomManager {
       }
     });
 
-    if (newlyJoined.length > 0) {
+    const anyOffline = activeRoles.some(
+      (r) => this.state[r] && !this.state[r].online && r !== this.state.myRole
+    );
+
+    if (!anyOffline && this.reconnectTimer) {
       this._clearReconnectTimer();
+    }
+
+    if (newlyJoined.length > 0) {
       if (this.state.myRole === 'host') {
         network.send('room:state_snapshot', this._buildHostSnapshot(), { ordered: false });
       }

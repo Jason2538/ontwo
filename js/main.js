@@ -528,13 +528,13 @@ function bindEvents() {
     btn.addEventListener('click', () => {
       sound.playClick();
       const target = btn.dataset.nav;
-      dom.navLinks.forEach((n) => n.classList.toggle('is-active', n === btn));
 
       if (roomManager.getState().code) {
         showToast('현재 방에 입장 중입니다. 이동하려면 먼저 방을 나가주세요.');
         return;
       }
 
+      dom.navLinks.forEach((n) => n.classList.toggle('is-active', n === btn));
       showView('home');
       if (target === 'catalog') {
         document.getElementById('section-catalog')?.scrollIntoView({ behavior: 'smooth' });
@@ -694,7 +694,7 @@ function bindEvents() {
             maxPlayers: targetPlayers,
             gameId: DEFAULT_GAME_BY_CAP[targetPlayers] || 'omok',
           });
-          notifyCode(roomState.code);
+          await notifyCode(roomState.code);
           closeModal({ silent: true });
           sound.playJoin();
           setRoomCodeInUrl(roomState.code);
@@ -907,6 +907,11 @@ function bindEvents() {
       return;
     }
 
+    if (event?.type === 'visibility_restore') {
+      matchController.handleVisibilityRestore();
+      return;
+    }
+
     if (event?.type === 'remote_event' && event.envelope) {
       if (event.envelope.type === 'match:start') {
         showView('game');
@@ -989,15 +994,21 @@ function bindEvents() {
     }
   });
 
-  // 브라우저 닫기 전 알림
-  window.addEventListener('beforeunload', () => {
+  // 브라우저/모바일 탭 닫기 전 알림 (beforeunload + pagehide 중복 방지)
+  let unloadNotifiedForCode = null;
+  const notifyTabExit = () => {
     const { code, myRole, myName } = roomManager.getState();
-    if (!code) return;
+    if (!code || unloadNotifiedForCode === code) return;
+    unloadNotifiedForCode = code;
     if (myRole === 'host') {
       network.send('room:host_closed', { reason: '호스트가 브라우저를 닫았습니다.' });
     } else if (myRole === 'guest' || myRole === 'guest2' || myRole === 'guest3') {
       network.send('room:guest_left', { name: myName, role: myRole });
     }
+  };
+  window.addEventListener('beforeunload', notifyTabExit);
+  window.addEventListener('pagehide', (e) => {
+    if (!e.persisted) notifyTabExit();
   });
 }
 

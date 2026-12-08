@@ -50,6 +50,8 @@ class PenaltyGame {
     this.g = null;
 
     this._onKeyDown = (e) => {
+      const tag = (e.target?.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
       if (this.finished || this.myCommitted || this.revealing) return;
       if (e.key === '1' || e.key === 'ArrowLeft') this._pick('left');
       else if (e.key === '2' || e.key === 'ArrowUp') this._pick('center');

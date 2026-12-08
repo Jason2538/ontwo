@@ -549,7 +549,7 @@ class PongGame {
       const boxW = 248;
       const boxH = 68;
       const boxX = (W - boxW) / 2;
-      const boxY = H / 2 - 118;
+      const boxY = H / 2 - 134;
 
       g.fillStyle = isRezero ? 'rgba(20, 15, 42, 0.88)' : 'rgba(15, 23, 42, 0.86)';
       g.strokeStyle = isRezero ? 'rgba(167, 139, 250, 0.55)' : 'rgba(56, 189, 248, 0.45)';

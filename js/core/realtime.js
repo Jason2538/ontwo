@@ -87,7 +87,7 @@ export function createArcadeControls({
   let destroyed = false;
 
   const onKeyDown = (e) => {
-    if (isTypingElement(document.activeElement)) return;
+    if (isTypingElement(e.target) || isTypingElement(document.activeElement)) return;
     const k = e.key.toLowerCase();
     if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) {
       e.preventDefault();
@@ -116,9 +116,16 @@ export function createArcadeControls({
     joyY = 0;
   };
 
+  const onVisibilityChange = () => {
+    if (document.visibilityState === 'hidden') {
+      onWindowBlur();
+    }
+  };
+
   window.addEventListener('keydown', onKeyDown, { passive: false });
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', onWindowBlur);
+  document.addEventListener('visibilitychange', onVisibilityChange);
 
   const bar = document.createElement('div');
   bar.className = 'touch-controls-bar';
@@ -285,6 +292,7 @@ export function createArcadeControls({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       bar.remove();
     },
   };

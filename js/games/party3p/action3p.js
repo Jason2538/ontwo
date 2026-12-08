@@ -362,6 +362,8 @@ function createP3Whack() {
 
       keyHandler = (e) => {
         if (ended) return;
+        const tag = (e.target?.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
         const num = Number(e.key);
         if (num >= 1 && num <= 9) {
           if (ctx.myRole === 'host') processHit('host', num - 1);
@@ -537,6 +539,8 @@ function createP3TapRace() {
       ctx.container.appendChild(wrap);
 
       keyHandler = (e) => {
+        const tag = (e.target?.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
         if (e.code === 'Space' && !e.repeat) {
           e.preventDefault();
           doMyTap();
@@ -730,6 +734,8 @@ function createP3RedLight() {
       ctx.container.appendChild(wrap);
 
       keyHandler = (e) => {
+        const tag = (e.target?.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
         if (e.code === 'Space' && !e.repeat) {
           e.preventDefault();
           triggerMove();

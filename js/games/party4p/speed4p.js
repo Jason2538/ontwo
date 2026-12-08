@@ -94,7 +94,7 @@ function createWhackParty(cap = 4) {
       state.scores[role] += m.type === 'gold' ? 3 : 1;
       ctx.sound.playScore();
     }
-    ctx.sendEvent(`${EVT}:state`, state);
+    ctx.sendEvent(`${EVT}:state`, state, { reliable: false });
     renderUI();
   }
 
@@ -122,7 +122,7 @@ function createWhackParty(cap = 4) {
           if (ctx.myRole === 'host') {
             handleHit('host', i);
           } else {
-            ctx.sendEvent(`${EVT}:hit`, { role: ctx.myRole, idx: i });
+            ctx.sendEvent(`${EVT}:hit`, { role: ctx.myRole, idx: i }, { reliable: false });
           }
         });
         grid.appendChild(btn);
@@ -151,7 +151,7 @@ function createWhackParty(cap = 4) {
           const type = roll < 0.16 ? 'gold' : roll < 0.3 ? 'bomb' : 'normal';
           state.holes[pick] = { type, exp: now + 1150 };
         }
-        ctx.sendEvent(`${EVT}:state`, state);
+        ctx.sendEvent(`${EVT}:state`, state, { reliable: false });
         renderUI();
       }, 360);
 
@@ -163,7 +163,7 @@ function createWhackParty(cap = 4) {
           finishHost();
           return;
         }
-        ctx.sendEvent(`${EVT}:state`, state);
+        ctx.sendEvent(`${EVT}:state`, state, { reliable: false });
         renderUI();
       }, 1000);
     },
@@ -220,7 +220,7 @@ function createTapRaceParty(cap = 4) {
   function addTap(role) {
     if (ended || !ROLES.includes(role)) return;
     progress[role] += 1;
-    ctx.sendEvent(`${EVT}:state`, progress);
+    ctx.sendEvent(`${EVT}:state`, progress, { reliable: false });
     renderUI();
     if (progress[role] >= GOAL) {
       ended = true;
@@ -239,7 +239,7 @@ function createTapRaceParty(cap = 4) {
     if (ended) return;
     ctx.sound.playClick();
     if (ctx.myRole === 'host') addTap('host');
-    else ctx.sendEvent(`${EVT}:tap`, { role: ctx.myRole });
+    else ctx.sendEvent(`${EVT}:tap`, { role: ctx.myRole }, { reliable: false });
   }
 
   return {
@@ -289,6 +289,8 @@ function createTapRaceParty(cap = 4) {
       });
 
       keyHandler = (e) => {
+        const tag = (e.target?.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
         if (e.code === 'Space' && !e.repeat) {
           e.preventDefault();
           triggerMyTap();
@@ -338,6 +340,7 @@ function createRedLightParty(cap = 4) {
   let holdBtn = null;
   let keyDown = null;
   let keyUp = null;
+  let blurHandler = null;
   let moving = {};
   let state = null;
   let loopTimer = null;
@@ -369,13 +372,13 @@ function createRedLightParty(cap = 4) {
       switchTimer = setTimeout(() => {
         if (ended) return;
         state.light = 'warn';
-        ctx.sendEvent(`${EVT}:state`, state);
+        ctx.sendEvent(`${EVT}:state`, state, { reliable: false });
         renderUI();
         switchTimer = setTimeout(() => {
           if (ended) return;
           state.light = 'red';
           ctx.sound.playTick();
-          ctx.sendEvent(`${EVT}:state`, state);
+          ctx.sendEvent(`${EVT}:state`, state, { reliable: false });
           renderUI();
           scheduleLightHost();
         }, 550);
@@ -385,7 +388,7 @@ function createRedLightParty(cap = 4) {
         if (ended) return;
         state.light = 'green';
         ROLES.forEach((r) => { state.caught[r] = false; });
-        ctx.sendEvent(`${EVT}:state`, state);
+        ctx.sendEvent(`${EVT}:state`, state, { reliable: false });
         renderUI();
         scheduleLightHost();
       }, 1100 + Math.random() * 900);
@@ -397,7 +400,7 @@ function createRedLightParty(cap = 4) {
     if (ctx.myRole === 'host') {
       moving.host = active;
     } else {
-      ctx.sendEvent(`${EVT}:move`, { role: ctx.myRole, active });
+      ctx.sendEvent(`${EVT}:move`, { role: ctx.myRole, active }, { reliable: false });
     }
   }
 
@@ -449,10 +452,19 @@ function createRedLightParty(cap = 4) {
       holdBtn.addEventListener('pointerleave', () => setMyMoving(false));
       holdBtn.addEventListener('pointercancel', () => setMyMoving(false));
 
-      keyDown = (e) => { if (e.code === 'Space' && !e.repeat) { e.preventDefault(); setMyMoving(true); } };
+      keyDown = (e) => {
+        const tag = (e.target?.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+        if (e.code === 'Space' && !e.repeat) {
+          e.preventDefault();
+          setMyMoving(true);
+        }
+      };
       keyUp = (e) => { if (e.code === 'Space') setMyMoving(false); };
+      blurHandler = () => setMyMoving(false);
       window.addEventListener('keydown', keyDown);
       window.addEventListener('keyup', keyUp);
+      window.addEventListener('blur', blurHandler);
 
       wrap.append(statusEl, lightEl, tracks, holdBtn);
       ctx.container.innerHTML = '';
@@ -478,7 +490,7 @@ function createRedLightParty(cap = 4) {
             if (state.pos[r] >= GOAL && !winner) winner = r;
           }
         });
-        ctx.sendEvent(`${EVT}:state`, state);
+        ctx.sendEvent(`${EVT}:state`, state, { reliable: false });
         renderUI();
         if (winner) {
           ended = true;
@@ -516,6 +528,7 @@ function createRedLightParty(cap = 4) {
       clearTimeout(switchTimer);
       if (keyDown) window.removeEventListener('keydown', keyDown);
       if (keyUp) window.removeEventListener('keyup', keyUp);
+      if (blurHandler) window.removeEventListener('blur', blurHandler);
     },
   };
 }
@@ -635,7 +648,14 @@ function createReactionParty(cap = 4) {
       padEl.type = 'button';
       padEl.className = 'reaction-pad is-wait';
       padEl.addEventListener('pointerdown', (e) => { e.preventDefault(); press(); });
-      keyHandler = (e) => { if (e.code === 'Space' && !e.repeat) { e.preventDefault(); press(); } };
+      keyHandler = (e) => {
+        const tag = (e.target?.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+        if (e.code === 'Space' && !e.repeat) {
+          e.preventDefault();
+          press();
+        }
+      };
       window.addEventListener('keydown', keyHandler);
       wrap.append(statusEl, padEl);
       ctx.container.innerHTML = '';
@@ -1258,7 +1278,14 @@ function createRhythmParty(cap = 4) {
       tapBtn.textContent = '🎵 정확히 중앙에서 HIT! (Space)';
       tapBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); submitTap(); });
 
-      keyHandler = (e) => { if (e.code === 'Space' && !e.repeat) { e.preventDefault(); submitTap(); } };
+      keyHandler = (e) => {
+        const tag = (e.target?.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+        if (e.code === 'Space' && !e.repeat) {
+          e.preventDefault();
+          submitTap();
+        }
+      };
       window.addEventListener('keydown', keyHandler);
 
       wrap.append(statusEl, meter, tapBtn);

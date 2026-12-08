@@ -65,10 +65,16 @@ class MatchController {
     this.session = null;
     this.activePlugin = null;
     this.countdownTimer = null;
+    this.countdownEndAt = 0;
+    this._countdownTick = null;
+    this.roundTransitionTimer = null;
+    this.fireworksTimer = null;
     this.fireworksRaf = null;
 
     this.pendingGameEvents = [];
     this.pendingAcks = new Map();
+    this.pendingAckByReplaceKey = new Map();
+    this.lastStateSeqByKey = new Map();
     this.processedEventIds = new Set();
 
     this.callbacks = {
@@ -85,6 +91,13 @@ class MatchController {
     return Boolean(this.session);
   }
 
+  handleVisibilityRestore() {
+    if (!this.session) return;
+    if (this.session.phase === 'countdown' && typeof this._countdownTick === 'function') {
+      this._countdownTick();
+    }
+  }
+
   _rememberEventId(eventId) {
     this.processedEventIds.add(eventId);
     if (this.processedEventIds.size > 600) {
@@ -93,7 +106,14 @@ class MatchController {
     }
   }
 
-  _sendReliable(type, payload, ackId) {
+  _sendReliable(type, payload, ackId, { replaceKey = null } = {}) {
+    if (replaceKey) {
+      const prevAckId = this.pendingAckByReplaceKey.get(replaceKey);
+      if (prevAckId && prevAckId !== ackId) {
+        this._clearAck(prevAckId);
+      }
+      this.pendingAckByReplaceKey.set(replaceKey, ackId);
+    }
     this._clearAck(ackId);
     const wrapped = { ...payload, _ackId: ackId };
     network.send(type, wrapped, { ordered: false });
@@ -111,7 +131,7 @@ class MatchController {
       network.send(type, wrapped, { ordered: false });
     }, 800);
 
-    this.pendingAcks.set(ackId, { timer, ackedRoles, expectedPeers });
+    this.pendingAcks.set(ackId, { timer, ackedRoles, expectedPeers, replaceKey });
   }
 
   _handleAck(ackId, fromRole) {
@@ -129,6 +149,9 @@ class MatchController {
     const entry = this.pendingAcks.get(ackId);
     if (entry) {
       clearInterval(entry.timer);
+      if (entry.replaceKey && this.pendingAckByReplaceKey.get(entry.replaceKey) === ackId) {
+        this.pendingAckByReplaceKey.delete(entry.replaceKey);
+      }
       this.pendingAcks.delete(ackId);
     }
   }
@@ -138,6 +161,7 @@ class MatchController {
       clearInterval(entry.timer);
     }
     this.pendingAcks.clear();
+    this.pendingAckByReplaceKey.clear();
   }
 
   _sendAck(ackId, roleOverride = null) {
@@ -320,6 +344,20 @@ class MatchController {
 
       const eventId = payload?._ackId || `${payload?.round}:${envelope.senderId}:${envelope.seq}`;
       if (payload?._ackId && this.processedEventIds.has(eventId)) return true;
+
+      // 상태 스냅샷 역순 재전송(오래된 상태가 최신 상태를 덮어쓰는 현상) 차단
+      const evType = String(payload?.eventType || '');
+      if (
+        typeof payload?._evSeq === 'number' &&
+        (evType.endsWith(':state') || evType.endsWith(':sync'))
+      ) {
+        const stateKey = `${payload.round}:${envelope.senderId}:${evType}`;
+        const prevStateSeq = this.lastStateSeqByKey.get(stateKey) || 0;
+        if (payload._evSeq <= prevStateSeq) {
+          return true;
+        }
+        this.lastStateSeqByKey.set(stateKey, payload._evSeq);
+      }
 
       const gameEvent = {
         type: payload.eventType,
@@ -672,21 +710,33 @@ class MatchController {
     card.append(kicker, title, num, firstTurnText, rule, ctrl);
     shell.appendChild(card);
 
-    let count = 3;
-    sound.playCountdown(count);
+    let lastShown = 3;
+    sound.playCountdown(3);
+    this.countdownEndAt = Date.now() + 2700;
 
-    this.countdownTimer = setInterval(() => {
-      count -= 1;
-      if (count > 0) {
-        num.textContent = String(count);
-        sound.playCountdown(count);
-      } else {
-        clearInterval(this.countdownTimer);
-        this.countdownTimer = null;
+    const tick = () => {
+      if (!this.session || this.session.phase !== 'countdown') return;
+      const remainMs = this.countdownEndAt - Date.now();
+      if (remainMs <= 0) {
+        if (this.countdownTimer) {
+          clearInterval(this.countdownTimer);
+          this.countdownTimer = null;
+        }
+        this._countdownTick = null;
         sound.playCountdown(0);
         this._mountAndStartPlugin();
+        return;
       }
-    }, 900);
+      const nextCount = Math.min(3, Math.max(1, Math.ceil(remainMs / 900)));
+      if (nextCount !== lastShown) {
+        lastShown = nextCount;
+        num.textContent = String(nextCount);
+        sound.playCountdown(nextCount);
+      }
+    };
+
+    this._countdownTick = tick;
+    this.countdownTimer = setInterval(tick, 150);
   }
 
   _mountAndStartPlugin() {
@@ -728,15 +778,23 @@ class MatchController {
       sendEvent: (eventType, data = {}, { reliable = true } = {}) => {
         if (!this.session) return;
         this.session.eventCounter += 1;
+        const evSeq = this.session.eventCounter;
         const payload = {
           matchId: this.session.matchId,
           round: this.session.round,
           eventType,
           data,
+          _evSeq: evSeq,
         };
         if (reliable) {
-          const ackId = `ev:${this.session.matchId}:${this.session.round}:${this.session.myRole}:${this.session.eventCounter}`;
-          this._sendReliable('game:event', payload, ackId);
+          const isSnapshot =
+            typeof eventType === 'string' &&
+            (eventType.endsWith(':state') || eventType.endsWith(':sync'));
+          const ackId = `ev:${this.session.matchId}:${this.session.round}:${this.session.myRole}:${evSeq}`;
+          const replaceKey = isSnapshot
+            ? `ev:${this.session.matchId}:${this.session.round}:${eventType}`
+            : null;
+          this._sendReliable('game:event', payload, ackId, { replaceKey });
         } else {
           network.send('game:event', payload, { ordered: false });
         }
@@ -850,7 +908,8 @@ class MatchController {
             : `종합 대결 ${s.gameQueue.length}종 합산 점수 ${this._formatScoreSummary(s.scores)}`
           : reason;
 
-      setTimeout(() => {
+      this.roundTransitionTimer = setTimeout(() => {
+        this.roundTransitionTimer = null;
         if (!this.session || this.session.matchId !== s.matchId) return;
         this._finishMatch({
           winner: finalWinner,
@@ -875,7 +934,8 @@ class MatchController {
     );
 
     if (s.myRole === 'host') {
-      setTimeout(() => {
+      this.roundTransitionTimer = setTimeout(() => {
+        this.roundTransitionTimer = null;
         if (!this.session || this.session.matchId !== s.matchId) return;
         s.round += 1;
         const curIdx = s.roles.indexOf(s.firstTurn);
@@ -931,7 +991,9 @@ class MatchController {
     const s = this.session;
     const isMulti = s.maxPlayers >= 3;
     s.phase = 'result';
-    s.rematchVotes = new Set();
+    if (!(s.rematchVotes instanceof Set)) {
+      s.rematchVotes = new Set();
+    }
 
     const roundScores = scores || {
       host: Number(scoreA) || 0,
@@ -1117,6 +1179,10 @@ class MatchController {
     card.appendChild(content);
     shell.appendChild(card);
 
+    // 먼저 결과 화면에 도달한 상대의 재대결 투표가 이미 도착해 있을 경우 즉시 반영
+    this._updateRematchUI();
+    this._checkRematchReady(s.roomStateRef);
+
     if (isWin && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       this._startFireworks(fwCanvas);
     }
@@ -1206,7 +1272,8 @@ class MatchController {
 
     spawnBurst(w * 0.28, h * 0.32);
     spawnBurst(w * 0.72, h * 0.28);
-    setTimeout(() => {
+    this.fireworksTimer = setTimeout(() => {
+      this.fireworksTimer = null;
       if (this.session?.phase === 'result') spawnBurst(w * 0.5, h * 0.22);
     }, 550);
 
@@ -1248,6 +1315,16 @@ class MatchController {
       clearInterval(this.countdownTimer);
       this.countdownTimer = null;
     }
+    this._countdownTick = null;
+    this.countdownEndAt = 0;
+    if (this.roundTransitionTimer) {
+      clearTimeout(this.roundTransitionTimer);
+      this.roundTransitionTimer = null;
+    }
+    if (this.fireworksTimer) {
+      clearTimeout(this.fireworksTimer);
+      this.fireworksTimer = null;
+    }
     if (this.fireworksRaf) {
       cancelAnimationFrame(this.fireworksRaf);
       this.fireworksRaf = null;
@@ -1267,6 +1344,7 @@ class MatchController {
     this._clearAllAcks();
     this.pendingGameEvents = [];
     this.processedEventIds.clear();
+    this.lastStateSeqByKey.clear();
     this.session = null;
     if (this.stageEl) {
       this.stageEl.innerHTML = '';

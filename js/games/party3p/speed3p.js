@@ -162,6 +162,8 @@ function createP3Reaction() {
       ctx.container.appendChild(wrap);
 
       keyHandler = (e) => {
+        const tag = (e.target?.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
         if (e.code === 'Space' && !e.repeat) {
           e.preventDefault();
           handleMyTap();
@@ -792,6 +794,8 @@ function createP3Stopwatch() {
       ctx.container.appendChild(wrap);
 
       keyHandler = (e) => {
+        const tag = (e.target?.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
         if (e.code === 'Space' && !e.repeat) {
           e.preventDefault();
           doStop();
